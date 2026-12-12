@@ -12,6 +12,7 @@ jest.mock('@/lib/mcp/server', () => ({ createMcpServer: jest.fn() }));
 
 const endpoint = 'http://localhost:3001/api/mcp';
 const credentials = {
+  PRINT_SUPPORT_MCP_KEY: 'test-print-support-key',
   MCP_SECRET_KEY: 'test-admin-mcp-key',
   REFERRAL_MCP_MANAGEMENT_KEY: 'test-management-mcp-key',
   REFERRAL_MCP_FINANCE_KEY: 'test-finance-mcp-key',
@@ -146,8 +147,38 @@ describe('stateless MCP HTTP transport', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('discovers and calls only the print support tools through the authenticated route', async () => {
+    mockCreateServer.mockImplementation(
+      jest.requireActual<typeof import('@/lib/mcp/server')>('@/lib/mcp/server').createMcpServer,
+    );
+    const rpc = (method: string, params?: unknown) =>
+      POST(
+        request('POST', credentials.PRINT_SUPPORT_MCP_KEY, {
+          jsonrpc: '2.0',
+          id: 1,
+          method,
+          params,
+        }),
+      ).then((response) => response.json());
+    const inventory = await rpc('tools/list');
+    expect(inventory.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      'get_print_order_support_context',
+      'record_print_support_request',
+    ]);
+    const missingReference = await rpc('tools/call', {
+      name: 'get_print_order_support_context',
+      arguments: { senderEmail: 'customer@example.com' },
+    });
+    expect(JSON.parse(missingReference.result.content[0].text)).toEqual({
+      status: 'needs_reference',
+    });
+    const denied = await rpc('tools/call', { name: 'update_ticket_status', arguments: {} });
+    expect(denied.error ?? denied.result?.isError).toBeTruthy();
+  });
+
   it.each([
     ['admin', credentials.MCP_SECRET_KEY, 'legacy-admin'],
+    ['print support', credentials.PRINT_SUPPORT_MCP_KEY, 'print-support'],
     ['management', credentials.REFERRAL_MCP_MANAGEMENT_KEY, 'referral-management'],
     ['finance', credentials.REFERRAL_MCP_FINANCE_KEY, 'referral-finance'],
   ])(

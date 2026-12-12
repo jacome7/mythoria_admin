@@ -70,6 +70,27 @@ it('requires explicit inbox and quote confirmation before submitting', async () 
   expect(callPrintDomain).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['selectShipping', { shippingLevel: 'EXPRESS' }],
+  ['refreshShipping', {}],
+] as const)(
+  'forwards %s only with the linked ticket and current quote version',
+  async (operation, extra) => {
+    const input = { ticketId: id, confirmationId, proofVersion: 3, ...extra };
+    expect((await POST(req({ operation, ...input, proofVersion: undefined }))).status).toBe(400);
+    expect(callPrintDomain).not.toHaveBeenCalled();
+    expect((await POST(req({ operation, ...input, printRequestId: 'forged' }))).status).toBe(200);
+    expect(callPrintDomain).toHaveBeenCalledWith(
+      operation,
+      { printRequestId: printId, ...input },
+      'admin@mythoria.pt',
+    );
+    expect(logAdminAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: `print.${operation}`, entityId: id }),
+    );
+  },
+);
+
 it('requires explicit customer confirmation before correcting an address', async () => {
   const response = await POST(
     req({

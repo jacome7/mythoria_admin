@@ -82,6 +82,13 @@ export const envManifest: EnvVarDescriptor[] = [
     secret: true,
     note: 'Referral v1; see docs/referrals.md. Feature flags default to false.',
   },
+  {
+    name: 'PRINT_SUPPORT_MCP_KEY',
+    required: false,
+    scopes: ['runtime', 'dev', 'prod'],
+    secret: true,
+    note: 'Optional dedicated Ops Center credential for customer print support. See docs/mcp.md.',
+  },
   // Core environment
   {
     name: 'NODE_ENV',

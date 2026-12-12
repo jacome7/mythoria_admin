@@ -49,6 +49,10 @@ Use this playbook whenever you script or automate changes in the repo.
 
 WebApp owns paid orders, proof versions, provider settings and supplier authorization. The initial provider is None / manual. Admin links checkout tickets to print requests, verifies the operator reviewed the current proof and inbox, and forwards the reserved file identities to Notification Engine for manual dispatch. See [print fulfillment operations](docs/print-fulfillment.md) for the OIDC contract, legacy ticket flow and rollout prerequisites.
 
+Phase 2 uses the original ticket for legacy upgrades. Reuse WebApp’s order intent when retrying a staff shipment. The staff destination address book belongs to Admin’s backoffice database. Its schema, owner-scoped API and release command are documented in [print fulfillment operations](docs/print-fulfillment.md#saved-staff-destinations).
+
+Ops Center owns support email intake. Use the [print support MCP tools](docs/mcp.md#print-support-2026-12-03) to look up a paid purchaser order or record an incoming message. WebApp owns the canonical order and protective hold. Admin owns staff handoffs and the retry record in its existing ticket and audit tables.
+
 ## Email campaigns module
 
 The multi-campaign marketing system is spread across:
@@ -96,4 +100,4 @@ See [../docs/SURVEYS.md](../docs/SURVEYS.md) and [docs/survey-analytics.md](docs
 
 Story Whisperer support operations resolve an interview to the owner's shared voice account through the WebApp. See [staff operations](docs/how-to/biographer-operations.md).
 
-Premium story retries resume the original SGW run. Open published premium editions through the Admin reader. Premium square print orders and one-copy staff proofs require the explicit release action on their linked ticket. See [print fulfillment operations](docs/print-fulfillment.md).
+Premium story retries resume the original SGW run. Open published premium editions through the Admin reader. Eligible paid Lulu orders can use automatic release after approval or expiry. Staff proofs and manual dispatch require the release action on their ticket. See [print fulfillment operations](docs/print-fulfillment.md).

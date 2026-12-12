@@ -2893,7 +2893,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: API Key
-      description: An existing MCP_SECRET_KEY, REFERRAL_MCP_MANAGEMENT_KEY or REFERRAL_MCP_FINANCE_KEY credential. Each retains its scoped MCP tool permissions.
+      description: An MCP_SECRET_KEY, PRINT_SUPPORT_MCP_KEY, REFERRAL_MCP_MANAGEMENT_KEY or REFERRAL_MCP_FINANCE_KEY credential. Each has its own tool permissions.
     AdminSession:
       type: apiKey
       in: cookie

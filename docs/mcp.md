@@ -18,8 +18,8 @@ Transport update: 2026-10-27. Legacy SSE has been retired to let request-based C
 
 Due to the highly sensitive domain of admin tools, the MCP server forces strict authorization rules automatically on every connection and message attempt:
 
-1. **API Key Generation Requirement**: The system expects a secure passkey to be defined using the `.env` variable `MCP_SECRET_KEY`.
-2. **Bearer verification**: Every MCP request must send `Authorization: Bearer <your-secret-key>`. `MCP_SECRET_KEY` grants the existing admin tools; the separate referral management and finance credentials retain their scoped permissions. See [referrals](referrals.md).
+1. **Credentials**. Configure a distinct bearer secret for each client role. Use `PRINT_SUPPORT_MCP_KEY` for the Ops Center print-support connection. An unset key disables that credential.
+2. **Bearer verification**. Every MCP request must send `Authorization: Bearer <your-secret-key>`. The print support credential exposes only the print support tools. `MCP_SECRET_KEY` retains administrative access. The two referral credentials retain their referral permissions. See [referrals](referrals.md).
 3. **Timing-Safe Evaluation**: Verification utilizes constant-time string comparisons (`crypto.timingSafeEqual`) to prevent brute-force timing attacks against the secret configuration length.
 4. **Audit trails**: Requests log a fixed `[MCP AUDIT] Streamable HTTP message received` marker, without logging client-controlled fields or error objects. Existing tool-level audit behavior is unchanged.
 
@@ -35,7 +35,7 @@ Due to the highly sensitive domain of admin tools, the MCP server forces strict 
 - The bundled `scripts/start-mythoria-admin-mcp.ps1` bridge now uses `mcp-remote --transport http-only`. Restart existing bridge processes after updating the script.
 - SSE-only clients must migrate before rollout. There is no legacy streaming endpoint enabled by default or as an automatic fallback.
 - **URL shape**: Use exactly `/api/mcp` with **no trailing slash**. A request to `/api/mcp/` receives **308** to `/api/mcp`; many HTTP stacks drop or alter `Authorization` on redirect, which shows up as **401 Unauthorized** on the follow-up request.
-- The bearer value must match **`MCP_SECRET_KEY` configured on the Cloud Run (or hosting) environment** for this admin deployment. Store the same value in Google Secret Manager and inject it into OpenClaw (for example `MYTHORIA_ADMIN_MCP_SECRET` on the OpenClaw VM). A mismatch produces **401 Unauthorized**.
+- The client bearer must match the secret bound to its role on the serving Admin revision. Store it in Secret Manager and provide it to the matching OpenClaw connection using the existing secret injection mechanism. Keep the general Admin connection separate from the print support connection. A mismatch produces **401 Unauthorized**.
 - `test_mcp.py` uses the Python SDK's Streamable HTTP client for read-only initialization and tool discovery.
 
 ### Validation and rollback
@@ -77,6 +77,21 @@ _Last updated: 2026-08-04 - `restart_story_workflow` now uses the same durable, 
 
 - `list_tickets`: Retrieve operational queues. Tool text serializes as `{ "tickets": [...] }`.
 - `update_ticket_status`: Assign transitions through the resolution queue securely (`open`, `in_progress`, `resolved`, `closed`).
+
+#### Print support (2026-12-03)
+
+Configure the Ops Center print-support client with `PRINT_SUPPORT_MCP_KEY`. The dedicated credential exposes the two print tools below. The legacy admin credential also exposes them. The referral credentials have separate tool inventories.
+
+- `get_print_order_support_context` takes the actual inbox `senderEmail` and an optional `orderReference`. Use the eight-character order number, a ticket reference such as `#12AB`, or a full print-request or ticket UUID. The WebApp checks the frozen purchaser address and the paid customer order. A uniquely matched order returns status, current proof version and availability, recorded carrier tracking when available, and the localized customer `orderUrl`. With `needs_reference`, ask for the order number from the confirmation email or My Stories. With `unmatched`, ask the customer to check the reference and contact support from the email used to order. The tool gives the same result for a missing order, an ambiguous match, and a different purchaser.
+- `record_print_support_request` takes the Gmail API `sourceMessageId`, actual `senderEmail`, ISO `receivedAt`, and primary `requestType`. Pass `additionalRequestTypes` for other intents in the same email, plus `orderReference` and `proofVersion` when present. Request types include `status`, `tracking`, `proof_approval`, `proof_objection`, `address_change`, `cancellation`, `refund`, `replacement`, and `other`. Use message metadata read from the authorized support inbox and keep the original message in Gmail. The authenticated MCP principal supplies the actor. Repeated processing of the same Gmail message uses its saved triage outcome. Objections, cancellation requests, or address corrections can apply a protective hold when WebApp validates the current order. A simple approval email is recorded on the original ticket. The purchaser can approve the current proof on the signed-in order page for early release.
+
+Share `orderUrl` so the customer can sign in to review, download, or track their order. The response includes only the order details needed for support. For multiple intents, record the email once. Cancellation takes precedence, followed by address change, proof objection and approval. Direct staff to the original message for context. Escalate proof objections, cancellation, and address changes promptly while the book may still go to print or ship. Use routine staff follow-up for refund, replacement, or other requests unless the customer reports an active shipment or an imminent deadline. Keep routine status, tracking, and proof-copy replies tied to the verified order.
+
+For a proof-specific request, read the version from the proof the customer replied to. If the version is unclear, omit it. A simple acknowledgment needs no further action. Escalate an objection so staff can identify the affected version. Use the Gmail message ID for the individual incoming email. A thread can contain several emails with different requests. Address and cancellation requests apply to the order and can arrive before a proof exists.
+
+On a retry, send the same message identity, sender, timestamp, intents and proof evidence. A conflict calls for staff review of the original email. If a protective hold is reported, tell the purchaser that the team will review their request. A hold does not confirm a cancellation, an address correction or a refund. When the result calls for staff intervention after submission, avoid promising that the printer can stop the job. Keep replies in the existing Ops Center email workflow.
+
+For rollout, ship the WebApp print commands and signed-in purchaser page first, then Admin. To enable the dedicated client, bind a distinct Secret Manager value as `PRINT_SUPPORT_MCP_KEY` on Admin and configure the existing Ops Center connection with that bearer. Verify that `tools/list` shows exactly the two print tools. A read-only call to `get_print_order_support_context` with a sender and no reference should return `needs_reference`. Enable intake after these checks.
 
 ### F. Blog Content
 

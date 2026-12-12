@@ -13,6 +13,12 @@ export function getMcpPrincipal(req: NextRequest): McpPrincipal | null {
   const token = header.slice(7);
   const credentials = [
     {
+      key: process.env.PRINT_SUPPORT_MCP_KEY,
+      id: 'print-support',
+      legacy: false,
+      permissions: [] as ReferralActor['permissions'],
+    },
+    {
       key: process.env.REFERRAL_MCP_MANAGEMENT_KEY,
       id: 'referral-management',
       legacy: false,

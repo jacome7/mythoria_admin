@@ -7,6 +7,8 @@ import type { TicketMetadata } from '@/lib/ticketing/types';
 import { callPrintDomain, PrintDomainError } from '@/services/print';
 
 type PrintSettings = {
+  proofReviewHours?: number;
+  automaticLuluRelease?: boolean;
   defaultProvider: string;
   maxEurPerCopy: number;
   hardcoverCredits: number | null;
@@ -14,6 +16,8 @@ type PrintSettings = {
 };
 function auditSettings(settings: PrintSettings) {
   return {
+    proofReviewHours: settings.proofReviewHours ?? 24,
+    automaticLuluRelease: settings.automaticLuluRelease ?? false,
     defaultProvider: settings.defaultProvider,
     maxEurPerCopy: settings.maxEurPerCopy,
     hardcoverCredits: settings.hardcoverCredits,
@@ -24,7 +28,14 @@ function auditSettings(settings: PrintSettings) {
 const requestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('getConfig') }),
   z.object({
+    operation: z.literal('resolveProofIssue'),
+    ticketId: z.uuid(),
+    issueId: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.object({
     operation: z.literal('setConfig'),
+    proofReviewHours: z.number().int().min(1).max(168).optional(),
+    automaticLuluRelease: z.boolean().optional(),
     defaultProvider: z.enum(['none', 'lulu']),
     maxEurPerCopy: z.number().min(0).max(99999999.99).finite(),
     hardcoverCredits: z.number().int().positive().max(1000000).nullable().optional(),
@@ -61,6 +72,19 @@ const requestSchema = z.discriminatedUnion('operation', [
     proofVersion: z.number().int().positive().optional(),
   }),
   z.object({
+    operation: z.literal('selectShipping'),
+    ticketId: z.uuid(),
+    confirmationId: z.uuid(),
+    shippingLevel: z.string().trim().min(1).max(80),
+    proofVersion: z.number().int().positive(),
+  }),
+  z.object({
+    operation: z.literal('refreshShipping'),
+    ticketId: z.uuid(),
+    confirmationId: z.uuid(),
+    proofVersion: z.number().int().positive(),
+  }),
+  z.object({
     operation: z.literal('correctSquareEdition'),
     ticketId: z.uuid(),
     expectedRevision: z.uuid(),
@@ -71,6 +95,7 @@ const requestSchema = z.discriminatedUnion('operation', [
     operation: z.literal('correctShipping'),
     ticketId: z.string().uuid(),
     customerConfirmed: z.literal(true),
+    expectedProofVersion: z.number().int().positive().optional(),
     shippingAddress: z.object({
       name: z.string().trim().min(1).max(120),
       street1: z.string().trim().min(1).max(255),
@@ -106,6 +131,12 @@ export async function POST(request: Request) {
       input = {
         defaultProvider: command.defaultProvider,
         maxEurPerCopy: command.maxEurPerCopy,
+        ...(command.proofReviewHours !== undefined && {
+          proofReviewHours: command.proofReviewHours,
+        }),
+        ...(command.automaticLuluRelease !== undefined && {
+          automaticLuluRelease: command.automaticLuluRelease,
+        }),
         ...(command.hardcoverCredits !== undefined
           ? { hardcoverCredits: command.hardcoverCredits }
           : {}),
@@ -117,7 +148,7 @@ export async function POST(request: Request) {
         return Response.json({ error: 'Linked print request not found' }, { status: 404 });
       }
       if (
-        !['get', 'reconcile'].includes(command.operation) &&
+        !['get', 'reconcile', 'resolveProofIssue'].includes(command.operation) &&
         ['closed', 'resolved'].includes(ticket.status)
       ) {
         return Response.json({ error: 'Ticket is closed or resolved' }, { status: 409 });
@@ -141,7 +172,14 @@ export async function POST(request: Request) {
             }
           : command.operation === 'cancel'
             ? { metadata: { reason: command.reason } }
-            : {}),
+            : command.operation === 'selectShipping'
+              ? {
+                  metadata: {
+                    shippingLevel: command.shippingLevel,
+                    proofVersion: command.proofVersion,
+                  },
+                }
+              : {}),
       });
     }
     const data = await callPrintDomain(command.operation, input, actor.email);

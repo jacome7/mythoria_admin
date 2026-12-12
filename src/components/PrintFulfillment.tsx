@@ -1,8 +1,34 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
+import { formatAdminDate, formatAdminDateTime } from '@/lib/date-utils';
+import {
+  AdminPrintAddressFields,
+  type AdminLuluShippingDefaults,
+} from '@/components/AdminPrintDelivery';
+import { classifyPrintOrder } from '@/lib/print-order-state';
+
+interface LuluShippingQuote {
+  shippingLevel: string;
+  totalEur: number;
+  perCopyEur: number;
+  estimatedArrival?: { earliest: string; latest: string };
+  printCostExclTaxEur?: number;
+  shippingCostExclTaxEur?: number;
+  totalTaxEur?: number;
+}
+
+interface LuluQuote extends LuluShippingQuote {
+  confirmationId: string;
+  podPackageId?: string;
+  normalizedPageCount?: number;
+  options?: LuluShippingQuote[];
+  cheapestShippingLevel?: string;
+  fastestShippingLevel?: string;
+}
 
 interface PrintView {
+  printRequestId?: string;
   provider: string;
   status: string;
   proofVersion: number;
@@ -11,6 +37,20 @@ interface PrintView {
   proofOnly?: boolean;
   adminOrder?: boolean;
   orderOrigin?: 'customer' | 'staff_proof' | 'admin_order';
+  automaticReleaseQueued?: boolean;
+  review?: {
+    status: 'awaiting_response' | 'approved' | 'window_ended' | 'objection' | 'staff_review';
+    deadline: string | null;
+    automaticLuluRelease?: boolean;
+  };
+  reviewIssues?: Array<{
+    id: string;
+    proofVersion: number;
+    reason: string;
+    reportedAt: string;
+    urgency: 'hold' | 'urgent_review' | 'stale_version';
+    resolvedAt?: string | null;
+  }>;
   luluConfigured?: boolean;
   squareLuluBlockReason?: string | null;
   squareEdition?: {
@@ -34,20 +74,10 @@ interface PrintView {
     issues?: string[];
   } | null;
   holdReason: string | null;
-  quote: {
-    shippingLevel: string;
-    totalEur: number;
-    perCopyEur: number;
-    confirmationId: string;
-    podPackageId?: string;
-    normalizedPageCount?: number;
-    printCostExclTaxEur?: number;
-    shippingCostExclTaxEur?: number;
-    totalTaxEur?: number;
-  } | null;
+  quote: LuluQuote | null;
   vendor: {
-    id: string;
-    status: string;
+    id?: string;
+    status?: string;
     tracking: unknown;
     orderId?: string | number | null;
     environment?: 'sandbox' | 'production';
@@ -81,6 +111,16 @@ interface PrintView {
   lastError: string | null;
   maxEurPerCopy: number;
   shippingAddress: ShippingAddress;
+  purchaserEmail?: string | null;
+  addressReview?: {
+    proofVersion: number;
+    suggested: Partial<
+      Pick<
+        ShippingAddress,
+        'street1' | 'street2' | 'city' | 'postcode' | 'country_code' | 'state_code'
+      >
+    >;
+  };
   taxIdPresent: boolean;
 }
 
@@ -96,6 +136,201 @@ interface ShippingAddress {
   email: string;
 }
 
+const editableStatuses = ['pending', 'proof_ready', 'held', 'manual_review'];
+const luluReconciliationStatuses = ['submitting', 'uncertain', 'submitted'];
+const euro = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+
+function estimatedArrival(quote: LuluShippingQuote) {
+  const earliest = formatAdminDate(quote.estimatedArrival?.earliest);
+  const latest = formatAdminDate(quote.estimatedArrival?.latest);
+  if (!earliest || !latest) return 'Estimated arrival unknown';
+  return `Estimated arrival ${earliest === latest ? earliest : `${earliest} – ${latest}`}`;
+}
+
+function LuluShippingChoices({
+  quote,
+  busy,
+  select,
+  refresh,
+}: {
+  quote: LuluQuote;
+  busy: boolean;
+  select?: (shippingLevel: string) => void;
+  refresh?: () => void;
+}) {
+  const inputName = useId();
+  const choices = Array.from(
+    new Map(quote.options?.map((option) => [option.shippingLevel, option])).values(),
+  );
+  const cheapest = choices.find((option) => option.shippingLevel === quote.cheapestShippingLevel);
+
+  return (
+    <div className="space-y-2 text-sm">
+      {select && choices.length > 0 ? (
+        <fieldset className="space-y-2" disabled={busy}>
+          <legend className="font-semibold">Lulu delivery options</legend>
+          {choices.map((option, index) => {
+            const isCheapest = option.shippingLevel === quote.cheapestShippingLevel;
+            const isFastest = option.shippingLevel === quote.fastestShippingLevel;
+            const optionId = `${inputName}-${index}`;
+            const title =
+              isCheapest && isFastest
+                ? 'Cheapest and fastest tracked'
+                : isCheapest
+                  ? 'Cheapest tracked'
+                  : isFastest
+                    ? 'Fastest tracked'
+                    : 'Tracked';
+            const difference = cheapest
+              ? (Math.round(option.totalEur * 100) - Math.round(cheapest.totalEur * 100)) / 100
+              : null;
+            return (
+              <label
+                key={option.shippingLevel}
+                className="flex items-start gap-3 rounded-lg border border-base-300 p-3"
+              >
+                <input
+                  className="radio radio-sm mt-0.5"
+                  type="radio"
+                  name={inputName}
+                  aria-labelledby={`${optionId}-name`}
+                  aria-describedby={`${optionId}-price ${optionId}-arrival`}
+                  checked={option.shippingLevel === quote.shippingLevel}
+                  onChange={() => select(option.shippingLevel)}
+                />
+                <span>
+                  <span className="block font-semibold" id={`${optionId}-name`}>
+                    {title} · {option.shippingLevel}
+                  </span>
+                  <span className="block" id={`${optionId}-price`}>
+                    {euro.format(option.totalEur)} total including tax ·{' '}
+                    {euro.format(option.perCopyEur)} per copy
+                    {!isCheapest &&
+                      difference !== null &&
+                      ` · +${euro.format(difference)} vs cheapest`}
+                  </span>
+                  <span className="block" id={`${optionId}-arrival`}>
+                    {estimatedArrival(option)}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+      ) : (
+        <>
+          <p>
+            Lulu quote {euro.format(quote.totalEur)} total including tax ·{' '}
+            {euro.format(quote.perCopyEur)} per copy · {quote.shippingLevel}
+          </p>
+          <p>{estimatedArrival(quote)}</p>
+        </>
+      )}
+      {(quote.printCostExclTaxEur !== undefined ||
+        quote.shippingCostExclTaxEur !== undefined ||
+        quote.totalTaxEur !== undefined) && (
+        <p className="text-xs text-base-content/70">
+          Selected quote breakdown · print €{quote.printCostExclTaxEur ?? '—'} + shipping €
+          {quote.shippingCostExclTaxEur ?? '—'} + tax €{quote.totalTaxEur ?? '—'}
+        </p>
+      )}
+      {refresh && (
+        <button className="btn btn-sm" type="button" onClick={refresh} disabled={busy}>
+          Refresh Lulu delivery options
+        </button>
+      )}
+    </div>
+  );
+}
+
+function luluReleaseBlock(view: PrintView) {
+  if (view.squareLuluBlockReason) return view.squareLuluBlockReason;
+  if (view.luluConfigured === false) return 'Lulu is unavailable for this environment.';
+  if (view.status !== 'proof_ready') return null;
+  if (!view.proof?.supplierValidated) return 'This proof needs confirmed Lulu file validation.';
+  if (!view.quote) return 'The current proof has no Lulu quote.';
+  if (
+    view.maxEurPerCopy <= 0 ||
+    Math.round(view.quote.totalEur * 100) > Math.round(view.maxEurPerCopy * 100) * view.copies
+  )
+    return 'The Lulu quote exceeds the current per-copy cost limit.';
+  return null;
+}
+
+function luluTrackingUrls(vendor: PrintView['vendor']) {
+  const tracking = Array.isArray(vendor?.tracking) ? vendor.tracking : [];
+  const links = vendor?.lines?.flatMap((line) => [
+    ...(line.tracking_urls ?? []),
+    ...(line.status?.messages?.tracking_urls ?? []),
+  ]);
+  return [...new Set([...tracking, ...(links ?? [])])].filter(
+    (url): url is string => typeof url === 'string' && /^https?:\/\//i.test(url),
+  );
+}
+
+function StateHistory({
+  view,
+  ticketStatus,
+  ticketCreatedAt,
+  ticketUpdatedAt,
+}: {
+  view: PrintView;
+  ticketStatus: string;
+  ticketCreatedAt?: string;
+  ticketUpdatedAt?: string;
+}) {
+  const events = [
+    { at: ticketCreatedAt, label: 'Ticket created' },
+    {
+      at: ticketUpdatedAt === ticketCreatedAt ? undefined : ticketUpdatedAt,
+      label: 'Ticket last updated',
+    },
+    { at: view.proof?.sentAt, label: `Proof version ${view.proofVersion} emailed` },
+    { at: view.vendor?.createdAt, label: 'Lulu job created' },
+    ...(view.vendor?.lines?.map((line, index) => ({
+      at: line.status?.changed,
+      label: `Lulu line ${index + 1} changed to ${line.status?.name}`,
+    })) ?? []),
+  ]
+    .flatMap(({ at, label }) => {
+      const formatted = formatAdminDateTime(at);
+      return at && formatted ? [{ at, formatted, label }] : [];
+    })
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+  return (
+    <details className="rounded-lg border border-base-300 p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Print state and history</summary>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt>Support ticket status</dt>
+        <dd>{ticketStatus}</dd>
+        <dt>Mythoria fulfillment status</dt>
+        <dd>{view.status}</dd>
+        <dt>{view.provider === 'lulu' ? 'Lulu job status' : 'Manual dispatch outcome'}</dt>
+        <dd>{view.vendor?.status ?? '—'}</dd>
+      </dl>
+      {events.length > 0 && (
+        <ol className="mt-2 list-disc space-y-1 pl-5">
+          {events.map(({ at, formatted, label }) => (
+            <li key={label}>
+              {label} <time dateTime={at}>{formatted}</time>
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
+  );
+}
+
+class PrintCommandError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 async function command<T>(body: Record<string, unknown>): Promise<T> {
   const response = await fetch('/api/admin/print', {
     method: 'POST',
@@ -103,13 +338,16 @@ async function command<T>(body: Record<string, unknown>): Promise<T> {
     body: JSON.stringify(body),
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error || 'Print command failed');
+  if (!response.ok || !result)
+    throw new PrintCommandError(result?.error || 'Print command failed', response.status);
   return result.data as T;
 }
 
 export function PrintSettings() {
   const [provider, setProvider] = useState<'none' | 'lulu'>('none');
   const [limit, setLimit] = useState('');
+  const [reviewHours, setReviewHours] = useState('24');
+  const [automaticRelease, setAutomaticRelease] = useState(false);
   const [hardcoverEnabled, setHardcoverEnabled] = useState(false);
   const [hardcoverCredits, setHardcoverCredits] = useState('');
   const [hardcoverChanged, setHardcoverChanged] = useState(false);
@@ -120,6 +358,8 @@ export function PrintSettings() {
     void command<{
       defaultProvider: 'none' | 'lulu';
       maxEurPerCopy: number;
+      proofReviewHours?: number;
+      automaticLuluRelease?: boolean;
       hardcoverCredits: number | null;
       savedHardcoverCredits?: number | null;
     }>({
@@ -128,6 +368,8 @@ export function PrintSettings() {
       .then((config) => {
         setProvider(config.defaultProvider);
         setLimit(String(config.maxEurPerCopy));
+        setReviewHours(String(config.proofReviewHours ?? 24));
+        setAutomaticRelease(config.automaticLuluRelease === true);
         setHardcoverEnabled(config.hardcoverCredits != null);
         setHardcoverCredits(String(config.hardcoverCredits ?? config.savedHardcoverCredits ?? ''));
         setLoaded(true);
@@ -141,6 +383,8 @@ export function PrintSettings() {
         operation: 'setConfig',
         defaultProvider: provider,
         maxEurPerCopy: Number(limit),
+        proofReviewHours: Number(reviewHours),
+        automaticLuluRelease: provider === 'lulu' && automaticRelease,
         ...(hardcoverChanged
           ? { hardcoverCredits: hardcoverEnabled ? Number(hardcoverCredits) : null }
           : {}),
@@ -164,7 +408,11 @@ export function PrintSettings() {
             <select
               className="select select-bordered"
               value={provider}
-              onChange={(event) => setProvider(event.target.value as 'none' | 'lulu')}
+              onChange={(event) => {
+                const nextProvider = event.target.value === 'lulu' ? 'lulu' : 'none';
+                setProvider(nextProvider);
+                setAutomaticRelease(nextProvider === 'lulu');
+              }}
             >
               <option value="none">None / manual</option>
               <option value="lulu">Lulu</option>
@@ -201,6 +449,33 @@ export function PrintSettings() {
             requires approval for its current environment and the verified product configuration.
           </p>
           <label>
+            Customer proof review period (hours){' '}
+            <input
+              className="input input-bordered"
+              type="number"
+              min="1"
+              max="168"
+              step="1"
+              value={reviewHours}
+              onChange={(event) => setReviewHours(event.target.value)}
+            />
+          </label>
+          <label>
+            <input
+              className="checkbox"
+              type="checkbox"
+              disabled={provider !== 'lulu'}
+              checked={provider === 'lulu' && automaticRelease}
+              onChange={(event) => setAutomaticRelease(event.target.checked)}
+            />{' '}
+            Automatically send eligible paid orders to Lulu
+          </label>
+          <p>
+            Set up Auto Pay on your Lulu account before saving. Paid customer orders go to Lulu
+            after the review period, or sooner if the purchaser approves online. A reported problem
+            pauses the order. Staff proofs and Admin orders are released manually.
+          </p>
+          <label>
             Maximum landed EUR per copy{' '}
             <input
               className="input input-bordered"
@@ -216,6 +491,9 @@ export function PrintSettings() {
             onClick={() => void save()}
             disabled={
               !limit.trim() ||
+              !Number.isInteger(Number(reviewHours)) ||
+              Number(reviewHours) < 1 ||
+              Number(reviewHours) > 168 ||
               !Number.isFinite(Number(limit)) ||
               Number(limit) < 0 ||
               Number(limit) > 99999999.99 ||
@@ -370,7 +648,17 @@ function ManualPrint({
   );
 }
 
-export function PrintFulfillment({ ticketId, closed }: { ticketId: string; closed: boolean }) {
+export function PrintFulfillment({
+  ticketId,
+  ticketStatus,
+  ticketCreatedAt,
+  ticketUpdatedAt,
+}: {
+  ticketId: string;
+  ticketStatus: string;
+  ticketCreatedAt?: string;
+  ticketUpdatedAt?: string;
+}) {
   const [view, setView] = useState<PrintView | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -391,6 +679,16 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
         setView(result);
       } catch (error) {
         setMessage(error instanceof Error ? error.message : 'Print command failed');
+        if (
+          error instanceof PrintCommandError &&
+          error.status === 409 &&
+          ['selectShipping', 'refreshShipping', 'submit'].includes(operation)
+        ) {
+          const updated = await command<PrintView>({ operation: 'get', ticketId }).catch(
+            () => null,
+          );
+          if (updated) setView(updated);
+        }
       } finally {
         setBusy(false);
       }
@@ -411,54 +709,143 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
       current = false;
     };
   }, [ticketId]);
+  const closed = ticketStatus === 'closed' || ticketStatus === 'resolved';
+  const status = view?.status;
+  const awaitingAutomaticRelease = Boolean(
+    view?.automaticReleaseQueued && status === 'proof_ready',
+  );
   useEffect(() => {
-    if (closed || !view || !['pending', 'preparing', 'submitting'].includes(view.status)) {
+    if (
+      closed ||
+      busy ||
+      !status ||
+      (!awaitingAutomaticRelease && !['pending', 'preparing', 'submitting'].includes(status))
+    ) {
       return;
     }
-    const timer = setInterval(() => {
-      void command<PrintView>({ operation: 'get', ticketId })
-        .then((result) => setView(result))
-        .catch(() => {});
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [closed, ticketId, view]);
+    let current = true;
+    let refreshing = false;
+    const timer = setInterval(
+      () => {
+        if (refreshing) return;
+        refreshing = true;
+        void command<PrintView>({ operation: 'get', ticketId })
+          .then((result) => {
+            if (current) setView(result);
+          })
+          .catch(() => {})
+          .finally(() => {
+            refreshing = false;
+          });
+      },
+      awaitingAutomaticRelease ? 15000 : 4000,
+    );
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [closed, busy, ticketId, status, awaitingAutomaticRelease]);
   const quote = view?.quote;
-  const squareLuluBlockReason = view?.squareEdition ? view.squareLuluBlockReason : null;
   const skipInboxCheck = Boolean(view?.proofOnly || view?.adminOrder);
-  const ready =
+  const releaseBlock = view?.provider === 'lulu' ? luluReleaseBlock(view) : null;
+  const hasVendor = Boolean(view?.vendor?.id || view?.vendor?.status);
+  const orderState = view
+    ? classifyPrintOrder({
+        ticketStatus,
+        fulfillmentStatus: view.status,
+        vendorStatus: view.vendor?.status,
+        vendorCreatedAt: view.vendor?.createdAt,
+        hasVendor,
+        urgentReview: view.reviewIssues?.some(
+          (issue) => issue.urgency === 'urgent_review' && !issue.resolvedAt,
+        ),
+        reviewCleared: view.review?.status === 'approved' || view.review?.status === 'window_ended',
+        automaticReleaseScheduled: awaitingAutomaticRelease,
+        releaseStopped: Boolean(view.lastError && !awaitingAutomaticRelease),
+        provider: view.provider,
+        purpose:
+          view.orderOrigin ??
+          (view.proofOnly ? 'staff_proof' : view.adminOrder ? 'admin_order' : 'customer'),
+        held: Boolean(view.holdReason),
+        proofSent: Boolean(view.proof?.sentAt),
+        qaPassed: view.proof?.qaPassed,
+        hasQuote: Boolean(quote),
+        blockReason: releaseBlock,
+      })
+    : null;
+  const editable = Boolean(
+    view &&
     !closed &&
+    !hasVendor &&
+    orderState?.stage !== 'supplier' &&
+    editableStatuses.includes(view.status),
+  );
+  const onHold = status === 'held' || Boolean(view?.holdReason);
+  const luluSelectionBlock =
+    view?.squareLuluBlockReason ||
+    (view?.luluConfigured === false ? 'Lulu is unavailable for this environment.' : null);
+  const mayPrepare =
+    editable &&
+    !onHold &&
+    view?.proof?.qaPassed !== false &&
+    (status === 'pending' ||
+      status === 'manual_review' ||
+      (view?.provider === 'lulu' && status === 'proof_ready' && !view.proof?.supplierValidated));
+  const ready =
+    editable &&
     view?.status === 'proof_ready' &&
     view.proof?.qaPassed &&
     (Boolean(view.proof.sentAt) || skipInboxCheck) &&
-    !view.holdReason;
-  const canSubmit =
-    ready &&
-    view.provider === 'lulu' &&
-    !squareLuluBlockReason &&
-    (!view.squareEdition ||
-      (view.proof?.supplierValidated &&
-        view.maxEurPerCopy > 0 &&
-        quote &&
-        Math.round(quote.totalEur * 100) <= Math.round(view.maxEurPerCopy * 100) * view.copies)) &&
-    quote &&
-    checkedInbox &&
-    Number(amount) === quote.totalEur;
-  const canEdit =
-    !closed && view && ['pending', 'proof_ready', 'held', 'manual_review'].includes(view.status);
+    (skipInboxCheck ||
+      !view.review ||
+      !['awaiting_response', 'objection'].includes(view.review.status)) &&
+    !onHold;
+  const canManageLuluShipping =
+    editable &&
+    view?.provider === 'lulu' &&
+    view.status === 'proof_ready' &&
+    view.proof?.qaPassed &&
+    !onHold &&
+    !luluSelectionBlock &&
+    view.proof.supplierValidated;
   const vendorStatusUpper = view?.vendor?.status?.toUpperCase();
   const isUnpaid = Boolean(view?.vendor?.unpaid || vendorStatusUpper === 'UNPAID');
+  const isCanceled = vendorStatusUpper === 'CANCELED' || vendorStatusUpper === 'CANCELLED';
+  const needsSupplierFollowUp =
+    isCanceled || vendorStatusUpper === 'ERROR' || vendorStatusUpper === 'REJECTED';
   const isProductionDelayed = vendorStatusUpper === 'PRODUCTION_DELAYED';
-  const trackingUrls = Array.isArray(view?.vendor?.tracking)
-    ? view.vendor.tracking.filter((item): item is string => typeof item === 'string')
-    : [];
+  const mayReconcileLulu =
+    view?.provider === 'lulu' && status && luluReconciliationStatuses.includes(status);
+  const luluSubmissionUnconfirmed = status !== 'submitted' || !hasVendor;
+  const trackingUrls = luluTrackingUrls(view?.vendor ?? null);
   return (
     <div className="card bg-base-100 shadow-sm">
       <div className="card-body">
         <h3 className="card-title">Print fulfillment</h3>
         {message && <p role="alert">{message}</p>}
+        {!view &&
+          (message ? (
+            <button
+              type="button"
+              className="btn btn-sm self-start"
+              disabled={busy}
+              onClick={() => void run('get')}
+            >
+              Retry loading order
+            </button>
+          ) : (
+            <p role="status">Loading print order…</p>
+          ))}
         {view && (
           <>
-            {squareLuluBlockReason && <p role="alert">{squareLuluBlockReason}</p>}
+            {orderState && (
+              <p className="font-semibold" role="status">
+                {orderState.label}
+              </p>
+            )}
+            {editable && luluSelectionBlock && (
+              <p>{luluSelectionBlock} Use the manual printer path if approved for this order.</p>
+            )}
             {view.proofOnly ? (
               <p className="font-semibold">Staff proof · One copy · No customer charge</p>
             ) : view.adminOrder ? (
@@ -468,28 +855,62 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
               </p>
             ) : null}
             <p>
-              Provider: {view.provider} · Status: {view.status} · Copies: {view.copies} · Binding:{' '}
+              {view.printRequestId && `Order #${view.printRequestId.slice(0, 8).toUpperCase()} · `}
+              Provider {view.provider} · {view.copies} {view.copies === 1 ? 'copy' : 'copies'} ·{' '}
               {view.binding}
             </p>
             <p>Limit: €{view.maxEurPerCopy} per copy</p>
-            {view.status === 'uncertain' && (
-              <div className="alert alert-error text-sm" role="alert">
-                Submission state is uncertain. Click &quot;Refresh order&quot; to reconcile with
-                Lulu before creating or retrying any job.
-              </div>
+            {view.review && !skipInboxCheck && (
+              <p>
+                Customer proof review ·{' '}
+                {
+                  {
+                    awaiting_response: 'Waiting for the purchaser',
+                    approved: 'Approved by the purchaser',
+                    window_ended: 'Review window ended',
+                    objection: 'Problem reported',
+                    staff_review: 'Staff review required',
+                  }[view.review.status]
+                }
+                {view.review.deadline &&
+                  ` · Deadline ${new Date(view.review.deadline).toLocaleString()}`}
+              </p>
             )}
-            {view.provider === 'lulu' && isUnpaid && (
-              <div className="alert alert-warning text-sm" role="alert">
-                Lulu job is <strong>UNPAID</strong>. Fund your Lulu Developer account / payment
-                method or cancel this job before production can start.
+            {view.reviewIssues?.map((issue) => (
+              <div key={issue.id} className={issue.resolvedAt ? 'alert' : 'alert alert-warning'}>
+                <p>
+                  <strong>
+                    {issue.urgency === 'urgent_review'
+                      ? 'Contact the printer promptly'
+                      : 'Review purchaser feedback'}
+                  </strong>
+                  {' · Proof '}
+                  {issue.proofVersion}
+                  {' · '}
+                  {new Date(issue.reportedAt).toLocaleString()}
+                  <br />
+                  {issue.reason}
+                </p>
+                {issue.resolvedAt ? (
+                  <span>Reviewed {new Date(issue.resolvedAt).toLocaleString()}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() => void run('resolveProofIssue', { issueId: issue.id })}
+                  >
+                    Mark feedback reviewed
+                  </button>
+                )}
               </div>
-            )}
-            {view.provider === 'lulu' && isProductionDelayed && (
-              <div className="alert alert-info text-sm" role="status">
-                Lulu job is queued in <strong>PRODUCTION_DELAYED</strong> (cancelable until it moves
-                to production).
-              </div>
-            )}
+            ))}
+            <StateHistory
+              view={view}
+              ticketStatus={ticketStatus}
+              ticketCreatedAt={ticketCreatedAt}
+              ticketUpdatedAt={ticketUpdatedAt}
+            />
             {view.squareEdition && (
               <div className="space-y-1">
                 <h4 className="font-semibold">Square hardcover (8.5 × 8.5 in)</h4>
@@ -507,6 +928,9 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
             )}
             <div className="space-y-1">
               <h4 className="font-semibold">Shipping address for this order</h4>
+              {view.purchaserEmail && (
+                <p className="text-sm">Purchaser and proof recipient: {view.purchaserEmail}</p>
+              )}
               <address className="not-italic text-sm">
                 <div>{view.shippingAddress.name}</div>
                 <div>{view.shippingAddress.street1}</div>
@@ -527,21 +951,31 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
                 <div>{view.shippingAddress.email}</div>
               </address>
             </div>
-            {view.lastError && <p role="alert">{view.lastError}</p>}
-            {view.holdReason && <p>Hold: {view.holdReason}</p>}
-            {view.holdReason && !closed && (
+            {view.lastError && (
+              <p role={orderState?.group === 'needs_attention' ? 'alert' : 'status'}>
+                {view.lastError}
+              </p>
+            )}
+            {view.holdReason && <p>Hold reason — {view.holdReason}</p>}
+            {view.holdReason && editable && (
               <ShippingCorrection
                 key={`${view.proofVersion}-${view.shippingAddress.street1}`}
                 address={view.shippingAddress}
+                provider={view.provider === 'lulu' ? 'lulu' : 'manual'}
+                suggested={view.addressReview?.suggested}
                 taxIdPresent={view.taxIdPresent}
                 busy={busy}
                 proofOnly={view.proofOnly}
                 submit={(shippingAddress) =>
-                  void run('correctShipping', { customerConfirmed: true, shippingAddress })
+                  void run('correctShipping', {
+                    customerConfirmed: true,
+                    expectedProofVersion: view.proofVersion,
+                    shippingAddress,
+                  })
                 }
               />
             )}
-            {view.squareEdition && !view.proofOnly && view.status === 'held' && !closed && (
+            {view.squareEdition && !view.proofOnly && view.status === 'held' && editable && (
               <form
                 key={view.squareEdition.revision}
                 className="space-y-2"
@@ -601,7 +1035,7 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
                     {view.proof.podPackageId ? ` · SKU ${view.proof.podPackageId}` : ''}
                   </p>
                 )}
-                {view.squareEdition && view.provider === 'lulu' && (
+                {view.provider === 'lulu' && (
                   <p>Lulu file validation {view.proof.supplierValidated ? 'passed' : 'pending'}</p>
                 )}
                 <p>
@@ -638,22 +1072,31 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
               />
             )}
             {quote && (
-              <div className="space-y-1 text-sm">
-                <p>
-                  Quote: €{quote.totalEur} total, €{quote.perCopyEur} per copy, shipping{' '}
-                  {quote.shippingLevel}
-                </p>
-                {(quote.printCostExclTaxEur !== undefined ||
-                  quote.shippingCostExclTaxEur !== undefined ||
-                  quote.totalTaxEur !== undefined) && (
-                  <p className="text-xs text-base-content/70">
-                    Breakdown: print €{quote.printCostExclTaxEur ?? '—'} + shipping €
-                    {quote.shippingCostExclTaxEur ?? '—'} + tax €{quote.totalTaxEur ?? '—'}
-                  </p>
-                )}
-              </div>
+              <LuluShippingChoices
+                quote={quote}
+                busy={busy}
+                select={
+                  canManageLuluShipping
+                    ? (shippingLevel) =>
+                        void run('selectShipping', {
+                          shippingLevel,
+                          confirmationId: quote.confirmationId,
+                          proofVersion: view.proofVersion,
+                        })
+                    : undefined
+                }
+                refresh={
+                  canManageLuluShipping
+                    ? () =>
+                        void run('refreshShipping', {
+                          confirmationId: quote.confirmationId,
+                          proofVersion: view.proofVersion,
+                        })
+                    : undefined
+                }
+              />
             )}
-            {view.provider === 'lulu' && view.vendor && (
+            {view.provider === 'lulu' && view.vendor?.id && (
               <div className="space-y-2 rounded-lg border border-base-300 p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">
@@ -677,6 +1120,31 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
                     {quote ? ` · Quoted EUR ${quote.totalEur}` : ''}
                   </p>
                 )}
+                {needsSupplierFollowUp ? (
+                  <div className="space-y-1">
+                    <h4 className="font-semibold">
+                      {isCanceled ? 'Cancellation follow-up' : 'Supplier failure follow-up'}
+                    </h4>
+                    <p>
+                      Verify the supplier outcome and any payment or credit in Lulu. Record any
+                      customer refund or replacement separately in the{' '}
+                      <a href="#ticket-comments" className="link">
+                        ticket comments
+                      </a>
+                      .
+                    </p>
+                  </div>
+                ) : vendorStatusUpper === 'PAYMENT_FAILED' ||
+                  (isUnpaid && orderState?.group === 'needs_attention') ? (
+                  <p className="text-warning">
+                    Check this existing job and its payment in the Lulu Developer Portal. If Auto
+                    Pay failed, resolve the payment there. Refresh the order after taking action.
+                  </p>
+                ) : isUnpaid ? (
+                  <p>Waiting for Lulu to process payment.</p>
+                ) : isProductionDelayed ? (
+                  <p>Lulu is waiting to start production. Cancellation is still available.</p>
+                ) : null}
                 {trackingUrls.length > 0 ? (
                   <div className="flex flex-wrap gap-2 text-xs">
                     <span>Tracking:</span>
@@ -692,11 +1160,9 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
                       </a>
                     ))}
                   </div>
-                ) : (
-                  <p className="text-xs text-base-content/70">
-                    Tracking: Pending carrier assignment
-                  </p>
-                )}
+                ) : !isUnpaid && !needsSupplierFollowUp ? (
+                  <p className="text-xs text-base-content/70">Tracking is currently unavailable.</p>
+                ) : null}
                 {view.vendor.lines?.map((line, index) => {
                   const carrier =
                     line.carrier_name ?? line.status?.messages?.carrier_name ?? line.carrier;
@@ -713,44 +1179,93 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
                     </p>
                   );
                 })}
-                {!closed && view.vendor.cancelable && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <input
-                      className="input input-bordered input-xs"
-                      aria-label="Cancellation reason"
-                      placeholder="Reason to cancel Lulu job"
-                      value={cancelReason}
-                      onChange={(event) => setCancelReason(event.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-error btn-xs"
-                      disabled={busy || !cancelReason.trim()}
-                      onClick={() => {
-                        const trimmed = cancelReason.trim();
-                        setCancelReason('');
-                        void run('cancel', { reason: trimmed });
-                      }}
-                    >
-                      Cancel Lulu job
-                    </button>
-                  </div>
-                )}
+                {!closed &&
+                  status === 'submitted' &&
+                  view.vendor.cancelable &&
+                  !needsSupplierFollowUp && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <input
+                        className="input input-bordered input-xs"
+                        aria-label="Cancellation reason"
+                        placeholder="Reason to cancel Lulu job"
+                        maxLength={500}
+                        value={cancelReason}
+                        onChange={(event) => setCancelReason(event.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-error btn-xs"
+                        disabled={busy || !cancelReason.trim()}
+                        onClick={() => void run('cancel', { reason: cancelReason.trim() })}
+                      >
+                        Cancel Lulu job
+                      </button>
+                    </div>
+                  )}
               </div>
             )}
-            <div className="flex flex-wrap gap-2">
-              {canEdit && (
-                <>
+            {mayReconcileLulu && (
+              <div className="space-y-2">
+                {luluSubmissionUnconfirmed && (
+                  <p>
+                    Lulu submission is unconfirmed. Reconcile the order with Lulu before you retry
+                    or arrange another shipment.
+                  </p>
+                )}
+                <button
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void run('reconcile')}
+                >
+                  {luluSubmissionUnconfirmed ? 'Reconcile with Lulu' : 'Refresh order'}
+                </button>
+              </div>
+            )}
+            {status === 'manual_dispatching' && (
+              <div className="space-y-2">
+                <p>Refresh the dispatch status to check whether the printer email was sent.</p>
+                <button
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void run('reconcile')}
+                >
+                  Refresh dispatch status
+                </button>
+              </div>
+            )}
+            {status === 'manual_uncertain' && (
+              <p>
+                Check the delivery record and contact the printer before sending the proof again.
+                Record the outcome in the{' '}
+                <a href="#ticket-comments" className="link">
+                  ticket comments
+                </a>
+                .
+              </p>
+            )}
+            {status === 'manual_sent' && (
+              <p>
+                The proof was sent to the printer. Confirm production and delivery with the printer
+                and record the outcome in the{' '}
+                <a href="#ticket-comments" className="link">
+                  ticket comments
+                </a>
+                .
+              </p>
+            )}
+            {editable && (
+              <>
+                <div className="flex flex-wrap gap-2">
                   <button
                     className="btn btn-sm"
-                    disabled={busy || closed || Boolean(squareLuluBlockReason)}
+                    disabled={busy || Boolean(luluSelectionBlock)}
                     onClick={() => void run('select', { provider: 'lulu' })}
                   >
                     {view.squareEdition ? 'Prepare for Lulu' : 'Select Lulu'}
                   </button>
                   <button
                     className="btn btn-sm"
-                    disabled={busy || closed}
+                    disabled={busy}
                     onClick={() => void run('select', { provider: 'manual' })}
                   >
                     {view.squareEdition ? 'Prepare for manual printer' : 'Select manual'}
@@ -758,94 +1273,138 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
                   {!view.squareEdition && (
                     <button
                       className="btn btn-sm"
-                      disabled={busy || closed}
+                      disabled={busy}
                       onClick={() => void run('revise')}
                     >
                       Revise proof
                     </button>
                   )}
-                </>
-              )}
-              <button
-                className="btn btn-sm"
-                disabled={
-                  busy || closed || (view.provider === 'lulu' && Boolean(squareLuluBlockReason))
-                }
-                onClick={() => void run('prepare', { runImmediately: true })}
-              >
-                {view.provider === 'lulu' ? 'Prepare proof and quote' : 'Prepare proof'}
-              </button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => void run('reconcile')}>
-                Refresh order
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                className="input input-bordered input-sm"
-                placeholder="Reason for hold"
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-              />
-              <button
-                className="btn btn-sm"
-                disabled={busy || closed || !reason.trim()}
-                onClick={() => void run('hold', { reason: reason.trim() })}
-              >
-                Put on hold
-              </button>
-              <button
-                className="btn btn-sm"
-                disabled={busy || closed || !view.holdReason}
-                onClick={() => void run('clear')}
-              >
-                Clear hold
-              </button>
-            </div>
-            {view.provider === 'lulu' && quote && !closed && (
-              <div className="space-y-2">
-                <label className="flex gap-2">
-                  <input
-                    type="checkbox"
-                    checked={checkedInbox}
-                    onChange={(event) => setCheckedInbox(event.target.checked)}
-                  />
-                  {view.proofOnly
-                    ? 'I reviewed staff proof version'
-                    : view.adminOrder
-                      ? 'I reviewed admin proof version'
-                      : 'I checked the inbox and reviewed proof version'}{' '}
-                  {view.proofVersion}.
-                </label>
-                <label>
-                  Confirm total EUR{' '}
-                  <input
-                    className="input input-bordered input-sm"
-                    type="number"
-                    step="0.01"
-                    value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
-                  />
-                </label>
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={busy || !canSubmit}
-                  onClick={() =>
-                    void run('submit', {
-                      confirmationId: quote.confirmationId,
-                      checkedInbox: true,
-                      confirmedTotalEur: Number(amount),
-                      proofVersion: view.proofVersion,
-                    })
-                  }
-                >
-                  {view.proofOnly
-                    ? 'Submit one proof to Lulu'
-                    : view.squareEdition
-                      ? 'Release square order to Lulu'
-                      : 'Submit to Lulu'}
-                </button>
-              </div>
+                  {mayPrepare && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy || (view.provider === 'lulu' && Boolean(luluSelectionBlock))}
+                      onClick={() => void run('prepare', { runImmediately: true })}
+                    >
+                      {view.provider === 'lulu' ? 'Prepare proof and quote' : 'Prepare proof'}
+                    </button>
+                  )}
+                </div>
+                {onHold ? (
+                  <div className="space-y-2">
+                    <p>
+                      Resolve the hold reason, then clear the hold to resume preparation or review.
+                    </p>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void run('clear')}
+                    >
+                      Clear hold
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      className="input input-bordered input-sm"
+                      aria-label="Reason for hold"
+                      placeholder="Reason for hold"
+                      maxLength={500}
+                      value={reason}
+                      onChange={(event) => setReason(event.target.value)}
+                    />
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy || !reason.trim()}
+                      onClick={() => void run('hold', { reason: reason.trim() })}
+                    >
+                      Put on hold
+                    </button>
+                  </div>
+                )}
+              </>
             )}
+            {editable && !onHold && status === 'manual_review' && (
+              <p>
+                {view.proof?.qaPassed === false
+                  ? view.squareEdition
+                    ? view.proofOnly
+                      ? 'Prepare a staff proof from the corrected published edition.'
+                      : 'Put the order on hold and bind the corrected published edition to generate a new proof.'
+                    : 'Correct the source issue and choose Revise proof to generate new files.'
+                  : 'Review the preparation issue, then prepare the proof again once it is resolved.'}
+              </p>
+            )}
+            {editable && !onHold && status === 'proof_ready' && !ready && (
+              <p>
+                {view.proof?.qaPassed
+                  ? 'Confirm delivery of the current proof email before releasing this order.'
+                  : 'Review the proof files and correct any QA issues before generating a new proof.'}
+              </p>
+            )}
+            {ready && releaseBlock && releaseBlock !== luluSelectionBlock && (
+              <p>
+                {releaseBlock}{' '}
+                {quote && view.proof?.supplierValidated
+                  ? 'Review the limit in Print settings or use the manual printer path.'
+                  : 'Prepare a new proof and quote before release.'}
+              </p>
+            )}
+            {awaitingAutomaticRelease && (
+              <p>
+                Automatic submission is enabled for this order. The worker sends the reviewed files
+                to Lulu after approval or when the review period ends.
+              </p>
+            )}
+            {ready &&
+              !awaitingAutomaticRelease &&
+              view.provider === 'lulu' &&
+              quote &&
+              !releaseBlock && (
+                <fieldset className="space-y-2" disabled={busy}>
+                  <legend className="sr-only">Confirm Lulu submission</legend>
+                  <label className="flex gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checkedInbox}
+                      onChange={(event) => setCheckedInbox(event.target.checked)}
+                    />
+                    {view.proofOnly
+                      ? 'I reviewed staff proof version'
+                      : view.adminOrder
+                        ? 'I reviewed admin proof version'
+                        : 'I checked the inbox and reviewed proof version'}{' '}
+                    {view.proofVersion}.
+                  </label>
+                  <label>
+                    Confirm total EUR{' '}
+                    <input
+                      className="input input-bordered input-sm"
+                      type="number"
+                      step="0.01"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={busy || !checkedInbox || Number(amount) !== quote.totalEur}
+                    onClick={() =>
+                      void run('submit', {
+                        confirmationId: quote.confirmationId,
+                        checkedInbox: true,
+                        confirmedTotalEur: Number(amount),
+                        proofVersion: view.proofVersion,
+                      })
+                    }
+                  >
+                    {view.proofOnly
+                      ? 'Submit one proof to Lulu'
+                      : view.squareEdition
+                        ? 'Release square order to Lulu'
+                        : 'Submit to Lulu'}
+                  </button>
+                </fieldset>
+              )}
           </>
         )}
       </div>
@@ -855,67 +1414,109 @@ export function PrintFulfillment({ ticketId, closed }: { ticketId: string; close
 
 function ShippingCorrection({
   address,
+  provider,
+  suggested,
   taxIdPresent,
   busy,
   proofOnly,
   submit,
 }: {
   address: ShippingAddress;
+  provider: 'manual' | 'lulu';
+  suggested?: NonNullable<PrintView['addressReview']>['suggested'];
   taxIdPresent: boolean;
   busy: boolean;
   proofOnly?: boolean;
-  submit: (address: ShippingAddress & { recipient_tax_id?: string }) => void;
+  submit: (address: AdminLuluShippingDefaults) => void;
 }) {
-  const [form, setForm] = useState(address);
-  const [taxId, setTaxId] = useState('');
+  const [form, setForm] = useState<AdminLuluShippingDefaults>(address);
   const [confirmed, setConfirmed] = useState(false);
-  const fields: { key: keyof ShippingAddress; label: string; required?: boolean }[] = [
-    { key: 'name', label: 'Recipient', required: true },
-    { key: 'street1', label: 'Street', required: true },
-    { key: 'street2', label: 'Address line 2' },
-    { key: 'city', label: 'City', required: true },
-    { key: 'postcode', label: 'Postal code' },
-    { key: 'country_code', label: 'Country code', required: true },
-    { key: 'state_code', label: 'State or region' },
-    { key: 'phone_number', label: 'Phone' },
-    { key: 'email', label: 'Email', required: true },
-  ];
+  const fields = {
+    country_code: 'Country',
+    street1: 'Street',
+    street2: 'Address line 2',
+    city: 'City',
+    postcode: 'Postal code',
+    state_code: 'State or region',
+  };
+  const keepTaxId =
+    taxIdPresent &&
+    form.country_code === address.country_code &&
+    form.name?.trim() === address.name.trim();
+  function edit(next: AdminLuluShippingDefaults) {
+    setForm(next);
+    setConfirmed(false);
+  }
   return (
     <form
       className="space-y-2"
       onSubmit={(event) => {
         event.preventDefault();
         if (confirmed)
-          submit({ ...form, ...(taxId.trim() ? { recipient_tax_id: taxId.trim() } : {}) });
+          submit({ ...form, recipient_tax_id: form.recipient_tax_id?.trim() || undefined });
       }}
     >
       <h4 className="font-semibold">Correct shipping address</h4>
+      {suggested &&
+        (Object.keys(suggested).length ? (
+          <div className="space-y-2">
+            <table className="table table-sm">
+              <caption className="text-left">Lulu address check</caption>
+              <thead>
+                <tr>
+                  <th>Field</th>
+                  <th>Entered</th>
+                  <th>Suggested</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(Object.keys(fields) as Array<keyof typeof fields>).map((key) => {
+                  const label = fields[key];
+                  const value = suggested[key];
+                  if (value === undefined) return null;
+                  return (
+                    <tr key={key}>
+                      <th scope="row">{label}</th>
+                      <td>{address[key] || '—'}</td>
+                      <td>{value || '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <button
+              className="btn btn-sm"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                edit({
+                  ...form,
+                  ...(suggested.country_code && suggested.country_code !== form.country_code
+                    ? { state_code: '', recipient_tax_id: '' }
+                    : {}),
+                  ...suggested,
+                });
+              }}
+            >
+              Use suggested fields
+            </button>
+          </div>
+        ) : (
+          <p role="status">
+            Lulu could not verify this address. Confirm the missing or incorrect details with the
+            recipient.
+          </p>
+        ))}
       <p>
         Enter the confirmed {proofOnly ? 'staff' : 'customer'} address. Saving keeps the order on
         hold and requires a new proof.
       </p>
-      {fields.map(({ key, label, required }) => (
-        <label key={key} className="block">
-          {label}
-          <input
-            className="input input-bordered input-sm w-full"
-            required={required}
-            value={form[key] || ''}
-            onChange={(event) => setForm({ ...form, [key]: event.target.value })}
-          />
-        </label>
-      ))}
-      <label className="block">
-        Tax ID{' '}
-        {taxIdPresent
-          ? '(already provided; leave blank to retain for the same country)'
-          : '(if required)'}
-        <input
-          className="input input-bordered input-sm w-full"
-          value={taxId}
-          onChange={(event) => setTaxId(event.target.value)}
-        />
-      </label>
+      <AdminPrintAddressFields
+        shipping={form}
+        onChange={edit}
+        provider={provider}
+        taxIdOnFile={keepTaxId}
+      />
       <label className="flex gap-2">
         <input
           type="checkbox"
