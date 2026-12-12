@@ -107,13 +107,11 @@ it('exposes ready variants without a signed URL and only redirects the requested
 });
 
 it('rejects a URL that is missing the GCS generation', async () => {
-  jest
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(
-      Response.json({
-        url: 'https://storage.googleapis.com/private/example.pdf?X-Goog-Signature=signature',
-      }),
-    );
+  jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({
+      url: 'https://storage.googleapis.com/private/example.pdf?X-Goog-Signature=signature',
+    }),
+  );
   const result = await download(new Request(`${endpoint}/${runId}/cover?revision=${revision}`), {
     params: Promise.resolve({ storyId, runId, part: 'cover' }),
   });

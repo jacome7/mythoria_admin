@@ -12,6 +12,7 @@ type PrintOperation =
   | 'getPremiumEdition'
   | 'createStaffProof'
   | 'createAdminOrder'
+  | 'createAdminOrderV2'
   | 'recoverAdminOrder'
   | 'findAdminOrderMatches'
   | 'get'
@@ -80,6 +81,7 @@ export async function callPrintDomain<T>(
         'prepare',
         'refreshShipping',
         'createAdminOrder',
+        'createAdminOrderV2',
         'recoverAdminOrder',
         'cancel',
       ].includes(operation)

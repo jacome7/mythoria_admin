@@ -7,6 +7,7 @@ const printRequestId = 'cccccccc-cccc-4ccc-accc-cccccccccccc';
 const premiumRevision = 'dddddddd-dddd-4ddd-addd-dddddddddddd';
 const priorIntentId = 'eeeeeeee-eeee-4eee-aeee-eeeeeeeeeeee';
 const storageKey = `mythoria:admin-print:${storyId}:new`;
+const printOrdersPath = `/api/admin/stories/${storyId}/print-orders`;
 const shipping = {
   name: 'Print Recipient',
   email: 'recipient@example.test',
@@ -89,7 +90,8 @@ it.each([
 it('stores one opaque intent before creation and recovers that ticket after a reload', async () => {
   const first = loadForm();
   let sentIntent: string;
-  fetchMock.mockImplementationOnce(async (_url, options) => {
+  fetchMock.mockImplementationOnce(async (url, options) => {
+    expect(url).toBe(printOrdersPath);
     sentIntent = JSON.parse(options.body).intentId;
     expect(window.localStorage.getItem(storageKey)).toBe(sentIntent);
     throw new Error('The connection closed before a response arrived.');
@@ -111,10 +113,43 @@ it('stores one opaque intent before creation and recovers that ticket after a re
     'href',
     `/tickets/${ticketId}`,
   );
+  expect(fetchMock.mock.calls[3][0]).toBe(printOrdersPath);
   expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({
     operation: 'recover',
     intentId: sentIntent!,
   });
+});
+
+it('keeps the stored request on the new endpoint when Admin rolls back before creation or recovery', async () => {
+  loadForm();
+  const routeUnavailable = () =>
+    Promise.resolve({
+      ok: false,
+      json: async () => {
+        throw new SyntaxError('Not a JSON response');
+      },
+    });
+  fetchMock.mockImplementationOnce(routeUnavailable).mockImplementationOnce(routeUnavailable);
+  await selectCustomer();
+  fireEvent.click(screen.getByRole('button', { name: 'Create print ticket' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the print ticket');
+  const storedIntent = window.localStorage.getItem(storageKey);
+  expect(storedIntent).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Check previous request' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the print ticket');
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    printOrdersPath,
+    printOrdersPath,
+    printOrdersPath,
+  ]);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).intentId).toBe(storedIntent);
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+    operation: 'recover',
+    intentId: storedIntent,
+  });
+  expect(window.localStorage.getItem(storageKey)).toBe(storedIntent);
 });
 
 it('offers separate shipment creation only after presenting a possible match', async () => {

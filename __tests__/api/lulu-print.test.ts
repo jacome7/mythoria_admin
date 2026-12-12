@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { NextResponse } from 'next/server';
-import { GET, POST } from '@/app/api/admin/stories/[storyId]/lulu-print/route';
+import { POST as legacyPost } from '@/app/api/admin/stories/[storyId]/lulu-print/route';
+import { GET, POST } from '@/app/api/admin/stories/[storyId]/print-orders/route';
 import { authenticateAdmin } from '@/lib/api-helpers';
 import { logAdminAudit } from '@/lib/audit';
 import { callPrintDomain, PrintDomainError } from '@/services/print';
@@ -26,8 +27,7 @@ const storyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ticketId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const printRequestId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const intentId = 'dddddddd-dddd-4ddd-addd-dddddddddddd';
-const validBody = {
-  intentId,
+const legacyBody = {
   bookFormat: 'standard_a5',
   binding: 'hardcover',
   copies: 2,
@@ -43,9 +43,10 @@ const validBody = {
     email: 'admin@mythoria.pt',
   },
 };
+const validBody = { ...legacyBody, intentId };
 
 const req = (body: unknown, origin?: string) =>
-  new Request(`http://localhost/api/admin/stories/${storyId}/lulu-print`, {
+  new Request(`http://localhost/api/admin/stories/${storyId}/print-orders`, {
     method: 'POST',
     headers: origin ? { origin } : undefined,
     body: JSON.stringify(body),
@@ -97,6 +98,47 @@ it('requires an intent reference before creating the order', async () => {
   expect(callPrintDomain).not.toHaveBeenCalled();
 });
 
+it('does not retry with the legacy operation when WebApp cannot accept the new command', async () => {
+  jest
+    .mocked(callPrintDomain)
+    .mockRejectedValueOnce(new PrintDomainError(400, 'Invalid print command'));
+
+  const response = await POST(req(validBody), { params: Promise.resolve({ storyId }) });
+
+  expect(response.status).toBe(400);
+  expect(callPrintDomain).toHaveBeenCalledTimes(1);
+  expect(callPrintDomain).toHaveBeenCalledWith(
+    'createAdminOrderV2',
+    { storyId, ...validBody },
+    'admin@mythoria.pt',
+  );
+  expect(logAdminAudit).not.toHaveBeenCalled();
+});
+
+it('preserves old client creation and rejects intent-bearing requests on its legacy route', async () => {
+  function postLegacy(body: unknown) {
+    return legacyPost(
+      new Request(`http://localhost/api/admin/stories/${storyId}/lulu-print`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ storyId }) },
+    );
+  }
+
+  expect((await postLegacy(validBody)).status).toBe(400);
+  expect(callPrintDomain).not.toHaveBeenCalled();
+
+  jest.mocked(callPrintDomain).mockResolvedValueOnce({ ticketId, printRequestId });
+  expect((await postLegacy({ ...legacyBody, prepareNow: false })).status).toBe(201);
+  expect(callPrintDomain).toHaveBeenCalledTimes(1);
+  expect(callPrintDomain).toHaveBeenCalledWith(
+    'createAdminOrder',
+    { storyId, ...legacyBody },
+    'admin@mythoria.pt',
+  );
+});
+
 it('requires an original ticket for separate legacy shipment confirmation', async () => {
   const response = await POST(req({ ...validBody, confirmSeparateLegacyShipment: true }), {
     params: Promise.resolve({ storyId }),
@@ -134,7 +176,7 @@ it('returns possible paid matches and forwards explicit confirmation on the same
   );
   expect(confirmed.status).toBe(201);
   expect(callPrintDomain).toHaveBeenLastCalledWith(
-    'createAdminOrder',
+    'createAdminOrderV2',
     {
       storyId,
       ...legacyInput,
@@ -181,7 +223,7 @@ it('audits metadata without PII, creates the order, and prepares proof immediate
   });
   expect(callPrintDomain).toHaveBeenNthCalledWith(
     1,
-    'createAdminOrder',
+    'createAdminOrderV2',
     { storyId, ...validBody },
     'admin@mythoria.pt',
   );
@@ -207,7 +249,7 @@ it('reads a paid match without including address details from that order', async
     .mocked(callPrintDomain)
     .mockResolvedValueOnce([{ ...match, shippingAddress: validBody.shippingAddress }]);
   const response = await GET(
-    new Request(`http://localhost/api/admin/stories/${storyId}/lulu-print`),
+    new Request(`http://localhost/api/admin/stories/${storyId}/print-orders`),
     {
       params: Promise.resolve({ storyId }),
     },

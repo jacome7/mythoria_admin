@@ -144,7 +144,7 @@ export function AdminLuluOrderForm({
   requestedThrough,
   onLinked,
 }: AdminLuluOrderFormProps) {
-  const path = `/api/admin/stories/${storyId}/lulu-print`;
+  const path = `/api/admin/stories/${storyId}/print-orders`;
   const storageKey = `mythoria:admin-print:${storyId}:${legacyTicketId ?? 'new'}`;
   const [printContext, setPrintContext] = useState<PrintContext>();
   const [contextError, setContextError] = useState<string>();
@@ -187,10 +187,10 @@ export function AdminLuluOrderForm({
           cache: 'no-store',
           signal,
         });
-        const result = await response.json();
+        const result = await response.json().catch(() => null);
         if (signal?.aborted) return;
-        if (!response.ok || !Array.isArray(result.data?.matches)) {
-          throw new Error(result.error ?? 'Could not look up print options for this story.');
+        if (!response.ok || !Array.isArray(result?.data?.matches)) {
+          throw new Error(result?.error ?? 'Could not look up print options for this story.');
         }
         setPrintContext(result.data);
         setContextError(undefined);
