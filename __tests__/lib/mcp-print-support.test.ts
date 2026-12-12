@@ -24,6 +24,8 @@ const order = {
   product: 'a5',
   binding: 'hardcover',
   copies: 1,
+  deliveryPriority: 'faster',
+  fasterDeliveryCredits: 9,
   status: 'shipped',
   requestedAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-03T11:00:00.000Z',
@@ -91,6 +93,25 @@ describe('print support MCP tools', () => {
     const response = await context({ senderEmail });
     expect(response.content).toEqual([{ type: 'text', text: '{"status":"needs_reference"}' }]);
     expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('handles a response from before delivery priority was added', async () => {
+    lookup.mockResolvedValue({
+      ...order,
+      deliveryPriority: undefined,
+      fasterDeliveryCredits: undefined,
+    });
+    const response = await context({ senderEmail, orderReference: '0123ABCD' });
+
+    expect(response.content).toEqual([
+      {
+        type: 'text',
+        text: JSON.stringify({
+          status: 'found',
+          order: { ...order, deliveryPriority: 'normal', fasterDeliveryCredits: 0 },
+        }),
+      },
+    ]);
   });
 
   it('does not disclose unmatched order data', async () => {

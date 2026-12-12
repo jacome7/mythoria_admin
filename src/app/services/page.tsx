@@ -13,6 +13,8 @@ interface Service {
   updatedAt: string;
 }
 
+const fasterDeliveryServiceCode = 'printedFasterDelivery';
+
 export default function ServicesPage() {
   const { session, loading } = useAdminAuth();
   const [services, setServices] = useState<Service[]>([]);
@@ -53,6 +55,10 @@ export default function ServicesPage() {
 
   const handleSaveEdit = async () => {
     if (!editingService) return;
+    if (editingService.serviceCode === fasterDeliveryServiceCode && editingService.credits <= 0) {
+      alert('Enter a positive credit price per order for Faster delivery.');
+      return;
+    }
 
     try {
       const response = await fetch(`/api/services/${editingService.id}`, {
@@ -178,7 +184,11 @@ export default function ServicesPage() {
 
               <div className="form-control w-full mb-4">
                 <label className="label">
-                  <span className="label-text">Credits</span>
+                  <span className="label-text">
+                    {newService.serviceCode === fasterDeliveryServiceCode
+                      ? 'Credits per order'
+                      : 'Credits'}
+                  </span>
                 </label>
                 <input
                   type="number"
@@ -188,7 +198,7 @@ export default function ServicesPage() {
                     setNewService({ ...newService, credits: parseInt(e.target.value) || 0 })
                   }
                   placeholder="Enter credits amount"
-                  min="0"
+                  min={newService.serviceCode === fasterDeliveryServiceCode ? 1 : 0}
                 />
               </div>
 
@@ -237,7 +247,11 @@ export default function ServicesPage() {
 
               <div className="form-control w-full mb-4">
                 <label className="label">
-                  <span className="label-text">Credits</span>
+                  <span className="label-text">
+                    {editingService.serviceCode === fasterDeliveryServiceCode
+                      ? 'Credits per order'
+                      : 'Credits'}
+                  </span>
                 </label>
                 <input
                   type="number"
@@ -247,8 +261,13 @@ export default function ServicesPage() {
                     setEditingService({ ...editingService, credits: parseInt(e.target.value) || 0 })
                   }
                   placeholder="Enter credits amount"
-                  min="0"
+                  min={editingService.serviceCode === fasterDeliveryServiceCode ? 1 : 0}
                 />
+                {editingService.serviceCode === fasterDeliveryServiceCode && (
+                  <p className="mt-1 text-sm text-base-content/70">
+                    Applies once to eligible customer print orders that select Faster delivery.
+                  </p>
+                )}
               </div>
 
               <div className="form-control w-full mb-4">
@@ -295,8 +314,16 @@ export default function ServicesPage() {
                 <tbody>
                   {services.map((service) => (
                     <tr key={service.id}>
-                      <td className="font-semibold">{service.serviceCode}</td>
-                      <td>{service.credits}</td>
+                      <td>
+                        {service.serviceCode === fasterDeliveryServiceCode && (
+                          <span className="block font-semibold">Faster print delivery</span>
+                        )}
+                        <span className="font-semibold">{service.serviceCode}</span>
+                      </td>
+                      <td>
+                        {service.credits}
+                        {service.serviceCode === fasterDeliveryServiceCode && ' per order'}
+                      </td>
                       <td>
                         <div className="badge badge-sm badge-outline">
                           <span

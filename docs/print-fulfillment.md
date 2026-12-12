@@ -2,7 +2,7 @@
 
 For the manager's step-by-step procedure, field requirements and recovery paths, see [Submit a physical book to Lulu](how-to/submit-a-lulu-print-order.md). See also the [manager experience review](lulu-manager-experience.md).
 
-Updated 2026-12-03. See [automatic release for paid Lulu orders](#automatic-release-for-paid-lulu-orders) for the Phase 4 workflow.
+Updated 2026-12-12. See [automatic release for paid Lulu orders](#automatic-release-for-paid-lulu-orders) for the Phase 4 workflow.
 
 ### Order entry and delivery
 
@@ -22,7 +22,9 @@ The same settings card controls the optional hardcover credit price. To enable i
 
 New paid print tickets retain their print request ID. On the ticket, staff can select a provider, prepare or revise proof, inspect the current proof, put the order on hold, clear a hold, and refresh fulfillment. For A5 and Square, Lulu submission requires both proof files to pass QA and supplier validation and have a matching quote. Paid proofs require confirmed email delivery. For a manual release, the manager checks the inbox and confirms the displayed total. For enrolled Lulu orders, the worker handles release. If a legacy proof needs confirmed validation, use **Prepare proof and quote**. Review supplier shipping and delivery status in the fulfillment panel.
 
-On a ready Lulu ticket, compare the cheapest tracked service with the fastest service for which Lulu provides arrival dates. Both amounts include tax and cover the full shipment. The upgrade is a supplier expense paid by Mythoria. Saving a choice updates the quote. Only the separate release button places the supplier order. See the [manager walkthrough](how-to/submit-a-lulu-print-order.md#5-review-the-files-and-customer-reply).
+Paid Faster delivery tickets show the customer’s selection, credits charged for the entire order, and the required Lulu `GROUND` service. Keep the order with Lulu and refresh the quote if needed. If Lulu cannot quote `GROUND`, resolve the issue before release. Proof review and the landed-cost limit still apply. The customer checkout add-on is managed through the [service price](features/pricingAndPromotions.md#service-prices).
+
+For other ready Lulu tickets with editable shipping, compare the cheapest tracked service with the fastest service for which Lulu provides arrival dates. Both amounts include tax and cover the full shipment. The supplier expense is paid by Mythoria. Saving a choice updates the quote. The separate release button places the supplier order when staff release is required. See the [manager walkthrough](how-to/submit-a-lulu-print-order.md#5-review-the-files-and-customer-reply).
 
 The fulfillment view shows the shipping snapshot for the paid order. For a held and unsubmitted order, staff can enter a shipping correction explicitly confirmed by the customer. Saving the correction retains the hold and invalidates the prior proof and quote. Fulfillment sends the order confirmation with the proof and suppresses generic ticket-created and ticket-status emails for linked paid orders.
 
@@ -42,7 +44,7 @@ Open **Read Premium Edition** on a published story to inspect its verified cover
 
 Choose **Order a printed copy** and **One staff proof** on the published story. Select the staff destination and create the ticket. A repeat for the same premium story and revision opens the existing ticket. It prepares one square hardcover with no credit charge or customer email. For a manual printer, review both PDFs from the ticket then choose the printer and confirm **Send print request**. For Lulu, review the validated files and quote and confirm the landed total to **Submit one proof to Lulu**. A positive per-copy limit applies to Lulu. The chosen supplier receives the proof only after explicit release from the ticket.
 
-The ticket displays any WebApp-provided reason that square Lulu fulfillment is blocked. While blocked, Lulu preparation and release are disabled; manual printer preparation remains available. The WebApp enforces eligibility again for direct requests and release, including when the ticket view was loaded before eligibility changed.
+The ticket displays any WebApp-provided reason that square Lulu fulfillment is blocked. While blocked, Lulu preparation and release are disabled. Staff can use manual printer preparation for orders eligible for manual dispatch. The WebApp enforces eligibility again for direct requests and release, including when the ticket view was loaded before eligibility changed.
 
 For a manual release on a paid square ticket, confirm the purchaser received the current proof and check the reply inbox. Manual dispatch includes the frozen shipping address and quantity with the exact proof files. For Lulu, also verify tracked shipping and the landed quote against the per-copy limit, then enter the total and use **Release square order to Lulu**. The server verifies the proof version, supplier validation and refreshed quote before creating the job. Changing the provider versions the proof but retains the ticket’s edition.
 

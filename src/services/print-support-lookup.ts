@@ -17,6 +17,8 @@ const customerPrintSupportOrder = z.object({
   product: z.enum(['a5', 'square']),
   binding: z.enum(['paperback', 'hardcover']),
   copies: z.number().int().positive(),
+  deliveryPriority: z.enum(['normal', 'faster']).default('normal'),
+  fasterDeliveryCredits: z.number().int().nonnegative().default(0),
   status: z.enum([
     'received',
     'preparing',

@@ -36,6 +36,8 @@ const order: NonNullable<Awaited<ReturnType<typeof lookupCustomerPrintOrder>>> =
   product: 'a5',
   binding: 'paperback',
   copies: 1,
+  deliveryPriority: 'normal',
+  fasterDeliveryCredits: 0,
   status: 'proof_ready',
   requestedAt: '2026-12-02T12:00:00.000Z',
   updatedAt: '2026-12-02T12:00:00.000Z',

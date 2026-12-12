@@ -18,7 +18,7 @@ export function registerPrintSupportTools(server: McpServer, actor: string) {
     'get_print_order_support_context',
     {
       description:
-        'Read status, current proof availability and recorded tracking for one exact paid customer print order. Use the actual sender address from the support inbox. If no reference is available, ask the sender for the order number from the confirmation email or My Stories.',
+        'Read status, the purchased delivery option and any Faster delivery credit charge, current proof availability, and recorded tracking for one exact paid customer print order. Use the actual sender address from the support inbox. If no reference is available, ask the sender for the order number from the confirmation email or My Stories.',
       inputSchema: {
         senderEmail: printSupportSenderEmail,
         orderReference: printSupportOrderReference.optional(),

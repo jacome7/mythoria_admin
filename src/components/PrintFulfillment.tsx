@@ -34,6 +34,8 @@ interface PrintView {
   proofVersion: number;
   copies: number;
   binding: string;
+  deliveryPriority?: 'normal' | 'faster';
+  fasterDeliveryCredits?: number;
   proofOnly?: boolean;
   adminOrder?: boolean;
   orderOrigin?: 'customer' | 'staff_proof' | 'admin_order';
@@ -249,6 +251,8 @@ function luluReleaseBlock(view: PrintView) {
   if (view.status !== 'proof_ready') return null;
   if (!view.proof?.supplierValidated) return 'This proof needs confirmed Lulu file validation.';
   if (!view.quote) return 'The current proof has no Lulu quote.';
+  if (view.deliveryPriority === 'faster' && view.quote.shippingLevel !== 'GROUND')
+    return 'Faster delivery requires a current Lulu GROUND quote.';
   if (
     view.maxEurPerCopy <= 0 ||
     Math.round(view.quote.totalEur * 100) > Math.round(view.maxEurPerCopy * 100) * view.copies
@@ -746,6 +750,7 @@ export function PrintFulfillment({
     };
   }, [closed, busy, ticketId, status, awaitingAutomaticRelease]);
   const quote = view?.quote;
+  const fasterDelivery = view?.deliveryPriority === 'faster';
   const skipInboxCheck = Boolean(view?.proofOnly || view?.adminOrder);
   const releaseBlock = view?.provider === 'lulu' ? luluReleaseBlock(view) : null;
   const hasVendor = Boolean(view?.vendor?.id || view?.vendor?.status);
@@ -787,6 +792,7 @@ export function PrintFulfillment({
   const mayPrepare =
     editable &&
     !onHold &&
+    (!fasterDelivery || view?.provider === 'lulu') &&
     view?.proof?.qaPassed !== false &&
     (status === 'pending' ||
       status === 'manual_review' ||
@@ -844,7 +850,12 @@ export function PrintFulfillment({
               </p>
             )}
             {editable && luluSelectionBlock && (
-              <p>{luluSelectionBlock} Use the manual printer path if approved for this order.</p>
+              <p>
+                {luluSelectionBlock}{' '}
+                {fasterDelivery
+                  ? 'Resolve the Lulu issue to fulfill the selected delivery.'
+                  : 'Use the manual printer path if approved for this order.'}
+              </p>
             )}
             {view.proofOnly ? (
               <p className="font-semibold">Staff proof · One copy · No customer charge</p>
@@ -859,6 +870,13 @@ export function PrintFulfillment({
               Provider {view.provider} · {view.copies} {view.copies === 1 ? 'copy' : 'copies'} ·{' '}
               {view.binding}
             </p>
+            {fasterDelivery && (
+              <p className="font-semibold">
+                Customer selected Faster delivery · Lulu GROUND
+                {typeof view.fasterDeliveryCredits === 'number' &&
+                  ` · ${view.fasterDeliveryCredits} ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
+              </p>
+            )}
             <p>Limit: €{view.maxEurPerCopy} per copy</p>
             {view.review && !skipInboxCheck && (
               <p>
@@ -1063,7 +1081,7 @@ export function PrintFulfillment({
                 )}
               </div>
             )}
-            {ready && view.provider === 'manual' && (
+            {ready && view.provider === 'manual' && !fasterDelivery && (
               <ManualPrint
                 key={view.proofVersion}
                 view={view}
@@ -1076,7 +1094,7 @@ export function PrintFulfillment({
                 quote={quote}
                 busy={busy}
                 select={
-                  canManageLuluShipping
+                  canManageLuluShipping && !fasterDelivery
                     ? (shippingLevel) =>
                         void run('selectShipping', {
                           shippingLevel,
@@ -1256,21 +1274,25 @@ export function PrintFulfillment({
             {editable && (
               <>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    className="btn btn-sm"
-                    disabled={busy || Boolean(luluSelectionBlock)}
-                    onClick={() => void run('select', { provider: 'lulu' })}
-                  >
-                    {view.squareEdition ? 'Prepare for Lulu' : 'Select Lulu'}
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    disabled={busy}
-                    onClick={() => void run('select', { provider: 'manual' })}
-                  >
-                    {view.squareEdition ? 'Prepare for manual printer' : 'Select manual'}
-                  </button>
-                  {!view.squareEdition && (
+                  {(!fasterDelivery || view.provider !== 'lulu') && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy || Boolean(luluSelectionBlock)}
+                      onClick={() => void run('select', { provider: 'lulu' })}
+                    >
+                      {view.squareEdition ? 'Prepare for Lulu' : 'Select Lulu'}
+                    </button>
+                  )}
+                  {!fasterDelivery && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void run('select', { provider: 'manual' })}
+                    >
+                      {view.squareEdition ? 'Prepare for manual printer' : 'Select manual'}
+                    </button>
+                  )}
+                  {!view.squareEdition && (!fasterDelivery || view.provider === 'lulu') && (
                     <button
                       className="btn btn-sm"
                       disabled={busy}
@@ -1345,7 +1367,11 @@ export function PrintFulfillment({
               <p>
                 {releaseBlock}{' '}
                 {quote && view.proof?.supplierValidated
-                  ? 'Review the limit in Print settings or use the manual printer path.'
+                  ? fasterDelivery
+                    ? quote.shippingLevel === 'GROUND'
+                      ? 'Review the limit in Print settings.'
+                      : 'Refresh the Lulu delivery quote before release.'
+                    : 'Review the limit in Print settings or use the manual printer path.'
                   : 'Prepare a new proof and quote before release.'}
               </p>
             )}

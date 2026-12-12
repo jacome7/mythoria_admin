@@ -137,6 +137,45 @@ it('compares tracked delivery choices and requires fresh approval of the selecte
   });
 });
 
+it('preserves the Faster delivery option and requires a Lulu GROUND quote before release', async () => {
+  const fasterOrder = {
+    ...quotedOrder,
+    adminOrder: false,
+    orderOrigin: 'customer',
+    deliveryPriority: 'faster',
+    fasterDeliveryCredits: 9,
+    proof: { ...quotedOrder.proof, sentAt: '2026-12-11' },
+  };
+  fetchMock
+    .mockResolvedValueOnce(json({ ...fasterOrder, quote: { ...fasterOrder.quote, ...express } }))
+    .mockResolvedValueOnce(json(fasterOrder));
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+
+  expect(
+    await screen.findByText(
+      'Customer selected Faster delivery · Lulu GROUND · 9 credits per order',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Select manual' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/Faster delivery requires a current Lulu GROUND quote/),
+  ).toBeInTheDocument();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Lulu delivery options' }));
+  });
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    operation: 'refreshShipping',
+    ticketId,
+    confirmationId: firstQuoteId,
+    proofVersion: 3,
+  });
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Submit to Lulu' })).toBeDisabled();
+});
+
 it('preserves a legacy quote until refreshed and displays a single choice when both ranks match', async () => {
   fetchMock
     .mockResolvedValueOnce(

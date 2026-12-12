@@ -1,10 +1,10 @@
 # Pricing and promotion codes
 
-_Last updated: 2026-05-20_
+_Last updated: 2026-12-12_
 
 ## Context
 
-Commercial controls are split between credit package catalog management (`/pricing`) and marketing promotions (`/promotion-codes`).
+Manage credit packages at `/pricing`, service prices at `/services`, and marketing promotions at `/promotion-codes`.
 
 ## UI workflow
 
@@ -14,6 +14,10 @@ Commercial controls are split between credit package catalog management (`/prici
 2. `/pricing/add` creates new packages.
 3. `/pricing/edit/[id]` edits package metadata, credits, and price points.
 4. Toggle action activates/deactivates packages without deletion.
+
+### Service prices
+
+In **Services Management**, edit `printedFasterDelivery` to set the Faster delivery add-on price. The starting price is 9 credits per order, regardless of the number of copies. Active pricing applies to eligible new print orders that select Faster delivery. Each paid order retains its original choice and charge.
 
 ### Promotion codes
 
@@ -29,6 +33,8 @@ Commercial controls are split between credit package catalog management (`/prici
 - `GET/POST /api/credit-packages`
 - `GET/PUT /api/credit-packages/[id]`
 - `POST /api/credit-packages/[id]/toggle`
+- `GET/POST /api/services`
+- `GET/PUT /api/services/[id]`
 - `GET/POST /api/admin/promotion-codes`
 - `GET/PUT/DELETE /api/admin/promotion-codes/[id]` (`PUT` requires zero redemptions; `DELETE` requires inactive plus zero redemptions)
 - `POST /api/admin/promotion-codes/[id]/toggle`
@@ -38,6 +44,7 @@ Commercial controls are split between credit package catalog management (`/prici
 
 - **mythoria_db**
   - `credit_packages`
+  - `pricing`
   - `promotion_codes`
   - `promotion_code_redemptions`
   - `credit_ledger` (downstream redemption credit events)
