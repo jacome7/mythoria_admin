@@ -227,3 +227,25 @@ describe('stateless MCP HTTP transport', () => {
     },
   );
 });
+
+it('advertises negotiation dates for unsupported protocol versions without echoing the header', async () => {
+  const original = process.env.MCP_SECRET_KEY;
+  process.env.MCP_SECRET_KEY = credentials.MCP_SECRET_KEY;
+  try {
+    mockCreateServer.mockImplementation(() => new McpServer({ name: 'fixture', version: '1' }));
+    const req = request('POST', credentials.MCP_SECRET_KEY, {
+      jsonrpc: '2.0',
+      method: 'tools/list',
+      id: 1,
+    });
+    req.headers.set('mcp-protocol-version', 'secret-unsupported-date');
+    const response = await POST(req);
+    expect(response.status).toBe(400);
+    const data = await response.json();
+    expect(data.error.data.supportedVersions).toContain('2025-03-26');
+    expect(JSON.stringify(data)).not.toContain('secret-unsupported-date');
+  } finally {
+    if (original === undefined) delete process.env.MCP_SECRET_KEY;
+    else process.env.MCP_SECRET_KEY = original;
+  }
+});

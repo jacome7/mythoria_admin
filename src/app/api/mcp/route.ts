@@ -3,6 +3,30 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { createMcpServer } from '@/lib/mcp/server';
 import { getMcpPrincipal } from '@/lib/mcp/auth';
 
+import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
+import { createLogger, format, transports } from 'winston';
+
+const log = createLogger({
+  format: format.json(),
+  transports: [new transports.Console()],
+  defaultMeta: { component: 'admin-mcp' },
+});
+const methods = new Set([
+  'initialize',
+  'notifications/initialized',
+  'notifications/cancelled',
+  'tools/list',
+  'tools/call',
+  'resources/list',
+  'prompts/list',
+  'ping',
+]);
+function classify(payload: unknown) {
+  if (Array.isArray(payload)) return 'batch';
+  const method =
+    payload && typeof payload === 'object' && 'method' in payload ? payload.method : null;
+  return typeof method === 'string' && methods.has(method) ? method : 'other';
+}
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
@@ -16,9 +40,8 @@ export async function POST(request: NextRequest) {
   if (request.method === 'POST') {
     try {
       payload = await request.clone().json();
-      console.log('[MCP AUDIT] Streamable HTTP message received');
     } catch {
-      console.error('[MCP SERVER ERROR] Invalid streamable HTTP payload');
+      log.warn('MCP request rejected', { reason: 'invalid_json', rpcCode: -32700 });
       return NextResponse.json(
         {
           jsonrpc: '2.0',
@@ -36,15 +59,69 @@ export async function POST(request: NextRequest) {
   });
   const server = createMcpServer(principal);
 
-  transport.onerror = () => {
-    console.error('[MCP SERVER ERROR] Streamable HTTP transport');
+  const version = request.headers.get('mcp-protocol-version');
+  const method = classify(payload);
+  const meta = {
+    method,
+    protocol:
+      version === null
+        ? 'absent'
+        : SUPPORTED_PROTOCOL_VERSIONS.includes(version)
+          ? version
+          : 'unsupported',
+  };
+  let reason = 'none';
+  transport.onerror = (error) => {
+    reason = /unsupported protocol version/i.test(error.message)
+      ? 'version'
+      : /parse error/i.test(error.message)
+        ? 'parse'
+        : /accept|content-type/i.test(error.message)
+          ? 'headers'
+          : /invalid request/i.test(error.message)
+            ? 'invalid_request'
+            : 'transport';
   };
 
   try {
     await server.connect(transport);
-    return await transport.handleRequest(request, { parsedBody: payload });
+    const response = await transport.handleRequest(request, { parsedBody: payload });
+    const status = response.status;
+    const rpcCode =
+      status >= 400
+        ? await response
+            .clone()
+            .json()
+            .then((data: unknown) => {
+              const code = (data as { error?: { code?: unknown } })?.error?.code;
+              return typeof code === 'number' && Number.isSafeInteger(code) ? code : null;
+            })
+            .catch(() => null)
+        : null;
+    log.log(status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info', 'MCP transport result', {
+      ...meta,
+      status,
+      reason,
+      rpcCode,
+    });
+    if (status === 400 && reason === 'version') {
+      // Advertise supported dates without accepting an unnegotiated version or replaying a tool.
+      return NextResponse.json(
+        {
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32000,
+            message: 'Unsupported protocol version. Initialize again using a supported version.',
+            data: { supportedVersions: SUPPORTED_PROTOCOL_VERSIONS },
+          },
+        },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+    return response;
   } catch {
-    console.error('[MCP SERVER ERROR] Streamable HTTP request');
+    log.error('MCP request failed', { ...meta, reason, rpcCode: -32603 });
     return NextResponse.json(
       {
         jsonrpc: '2.0',
@@ -58,7 +135,7 @@ export async function POST(request: NextRequest) {
     try {
       await server.close();
     } catch {
-      console.error('[MCP SERVER ERROR] Closing streamable HTTP request');
+      log.error('MCP transport close failed', meta);
     }
   }
 }

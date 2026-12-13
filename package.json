@@ -72,6 +72,7 @@
     "unist-util-visit": "^5.2.0",
     "uuid": "^14.0.3",
     "vfile": "^6.0.3",
+    "winston": "^3.19.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
