@@ -101,3 +101,7 @@ See [../docs/SURVEYS.md](../docs/SURVEYS.md) and [docs/survey-analytics.md](docs
 Story Whisperer support operations resolve an interview to the owner's shared voice account through the WebApp. See [staff operations](docs/how-to/biographer-operations.md).
 
 Premium story retries resume the original SGW run. Open published premium editions through the Admin reader. Eligible paid Lulu orders can use automatic release after approval or expiry. Staff proofs and manual dispatch require the release action on their ticket. See [print fulfillment operations](docs/print-fulfillment.md).
+
+## Direct payments
+
+`DIRECT_PAYMENTS_ENABLED` defaults to `false`. When enabled, legacy credit adjustments are retired; Revenue direct-payment operations proxy to the WebApp-owned ledger through its authenticated internal command API and record Admin audit events. Coordinate configuration and cutover with the [shared direct-payments guide](../docs/DIRECT_PAYMENTS.md). Local implementation does not authorize production migration, deployment or activation.

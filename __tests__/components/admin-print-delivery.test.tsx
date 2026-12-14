@@ -47,7 +47,21 @@ it('fills the saved staff destination and clears its details when the recipient 
     expect(screen.queryByLabelText('Region')).toBeNull();
     expect(screen.queryByLabelText('Recipient tax ID')).toBeNull();
     fireEvent.change(source, { target: { value: 'someone_else' } });
-    expect(screen.getByLabelText('Country')).toHaveValue('');
+    const country = screen.getByLabelText<HTMLSelectElement>('Country');
+    expect(country).toHaveValue('');
+    const options = Array.from(country.options);
+    expect(new Set(options.map((option) => option.label)).size).toBe(options.length);
+    for (const [label, code] of Object.entries({
+      Vietnam: 'VN',
+      Yemen: 'YE',
+      Zambia: 'ZM',
+      Zimbabwe: 'ZW',
+      Portugal: 'PT',
+    })) {
+      expect(options.find((option) => option.label === label)?.value).toBe(code);
+    }
+    fireEvent.change(country, { target: { value: 'VN' } });
+    expect(country).toHaveValue('VN');
     expect(screen.queryByDisplayValue('Rua do Livro 4')).toBeNull();
   } finally {
     globalThis.fetch = originalFetch;

@@ -17,6 +17,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
+    if (process.env.DIRECT_PAYMENTS_ENABLED === 'true')
+      return NextResponse.json(
+        { error: 'Use Revenue → Direct payments for balance adjustments.' },
+        { status: 410 },
+      );
     const { id } = await params;
     const body = await request.json();
     const { amount, eventType } = body as {

@@ -107,6 +107,10 @@ async function confirmMbwayPayment(
     throw new Error('Ticket is missing a linked user.');
   }
 
+  if (process.env.DIRECT_PAYMENTS_ENABLED === 'true')
+    throw new Error(
+      'Legacy MB WAY confirmation is closed. Reconcile this ticket against the euro ledger before adjusting the balance.',
+    );
   const credits = typeof metadata.credits === 'number' ? metadata.credits : null;
   const amount = typeof metadata.amount === 'number' ? metadata.amount : null;
   if (!credits || credits <= 0 || !amount || amount <= 0) {

@@ -58,7 +58,7 @@ try {
     function Invoke-PinnedNpm {
         param([Parameter(ValueFromRemainingArguments = $true)][string[]]$NpmArgs)
         $npmCommand = "npm $($NpmArgs -join ' ')"
-        npx -y -p "node@$nodeVersion" -p "npm@$npmVersion" -c $npmCommand
+        npx -y "--allow-scripts=node@$nodeVersion" -p "node@$nodeVersion" -p "npm@$npmVersion" -c $npmCommand
     }
 
     # Set the project

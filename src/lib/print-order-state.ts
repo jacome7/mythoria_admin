@@ -30,6 +30,7 @@ export interface PrintOrderStateInput {
   provider?: string | null;
   purpose?: 'customer' | 'staff_proof' | 'admin_order' | 'legacy';
   held?: boolean;
+  cancellationRequested?: boolean;
   urgentReview?: boolean;
   reviewCleared?: boolean;
   automaticReleaseScheduled?: boolean;
@@ -61,6 +62,9 @@ export function classifyPrintOrder(input: PrintOrderStateInput): PrintOrderActio
   const status = input.fulfillmentStatus;
   const closed = input.ticketStatus === 'closed' || input.ticketStatus === 'resolved';
   const vendor = input.vendorStatus?.trim().toUpperCase();
+  if (status === 'cancelled')
+    return { stage: 'closed', group: 'closed', label: 'Canceled before supplier dispatch' };
+  if (input.cancellationRequested) return investigate('Review purchaser cancellation request');
   if (input.urgentReview) return investigate('Contact the printer about a purchaser report');
   if (input.linked === false) {
     switch (input.legacyDispatchStatus) {

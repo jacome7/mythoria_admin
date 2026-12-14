@@ -15,6 +15,10 @@ The Postmaster Tools API integration displays email deliverability metrics inclu
 
 Data is fetched from Google Postmaster Tools and cached for 6 hours to respect API rate limits.
 
+## API compatibility (2026-12-14)
+
+Admin uses Postmaster Tools API v1 through `googleapis` 190. Version 191 removes the v1 client. Google is retiring v1. The v2 migration must replace the daily `trafficStats` calls with `domainStats.query`, map the new statistics into the dashboard, and confirm the read-only traffic scope in Workspace domain-wide delegation. [Google's v2 migration guide](https://developers.google.com/workspace/gmail/postmaster/guides/migration-v2)
+
 ## Prerequisites
 
 1. **Domain Ownership**: You must own and operate the domain `mythoria.pt`

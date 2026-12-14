@@ -72,6 +72,7 @@ MCP transport update (2026-10-27): `POST /api/mcp` accepts authenticated JSON-RP
 - `POST /api/admin/stories/[storyId]/print-orders` accepts an `intentId` (UUID), product, copy count, purpose, provider, confirmed shipping details, and an optional `legacyTicketId`. It returns the linked ticket and preparation status, or a `possible_match` result with existing tickets. Use `allowRepeat: true` to confirm a separate Admin shipment. For an unlinked legacy ticket with possible paid matches, compare the tickets and send `confirmSeparateLegacyShipment: true` with the same intent to proceed on the original ticket. Send `{ operation: 'recover', intentId }` to recover a pending or completed attempt. Creation calls the WebApp's `createAdminOrderV2` operation. Keep the same route and intent when checking a request during a partial rollout or rollback.
 - `POST /api/admin/stories/[storyId]/lulu-print` remains available for authorized clients using the legacy payload. An intent-bearing client must use `print-orders`.
 - `POST /api/admin/print/manual` accepts `ticketId`, `partnerId`, `proofVersion`, `checkedInbox: true`, `subject`, and `bodyText`. A successful response reports `outcome` as `sent` or `uncertain`.
+- `POST /api/admin/print` with `operation: "cancelBeforeDispatch"`, linked `ticketId` and `reason` permanently cancels an order before supplier reservation. It records the operator, stops preparation and starts any refund due. The existing `cancel` command still handles submitted, cancellable Lulu jobs.
 - `POST /api/tickets/paid-print` and `POST /api/tickets/admin-print` require the service API key and an `orderDetails` object with `fulfillmentVersion: 1` and a valid `printRequestId`. `admin-print` also supports linking an existing unlinked `legacyTicketId`. The original `POST /api/tickets` keeps unversioned print tickets on the legacy workflow.
 - `POST /api/admin/stories/[storyId]/request-print` requires a `legacyTicketId` for original manual dispatch on an active legacy print ticket. A possible paid match returns `409` with `print_legacy_compare` and directs staff to compare on the original ticket before using the upgrade workflow.
 
@@ -154,3 +155,13 @@ _Last updated: June 14, 2026_
 ## Referral platform v1 (2026-09-09)
 
 See the [referral implementation and operations guide](referrals.md) for this service's responsibilities, updated contracts, configuration, schema ownership and validation. The feature is implemented locally; production migration, deployment and pilot activation require their separate rollout checkpoints.
+
+## Direct payments
+
+`POST /api/admin/direct-payments` authenticates the Admin user, checks the request origin, and forwards overview, grant, refund and failed-edit operations to WebApp's OIDC-protected internal command API. Mutations are audited, including unconfirmed outcomes that require reconciliation before retrying. `DIRECT_PAYMENTS_ENABLED` defaults to `false`; see the [cross-service guide](../../docs/DIRECT_PAYMENTS.md).
+
+Revenue → Direct payments shows the settled, pending and available refund amounts for each order. The refund form uses the available amount as its limit and is available only when WebApp reports a positive amount. The refund command rechecks availability when the operator submits the form.
+
+A successful manual lookup clears previous notices. The automatic refresh after a refund or balance grant keeps the outcome visible. If that refresh fails, the page prompts the operator to look up the overview again.
+
+**Returned to balance** shows the amount WebApp has posted back to the purchaser's wallet. It includes released wallet funds and any external funds the purchaser chose to convert to wallet balance. **Refunded** shows the amount returned through Stripe. An older WebApp overview without a wallet return total displays a dash in **Returned to balance**.

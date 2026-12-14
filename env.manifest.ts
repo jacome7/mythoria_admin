@@ -27,6 +27,13 @@ export interface EnvVarDescriptor {
 
 export const envManifest: EnvVarDescriptor[] = [
   {
+    name: 'DIRECT_PAYMENTS_ENABLED',
+    required: false,
+    scopes: ['dev', 'runtime', 'prod'],
+    default: 'false',
+    note: 'Retire credit changes after the WebApp balance conversion.',
+  },
+  {
     name: 'PRINT_INTERNAL_AUDIENCE',
     required: false,
     scopes: ['runtime', 'dev', 'prod'],

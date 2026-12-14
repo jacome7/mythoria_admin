@@ -64,6 +64,8 @@ We apply the Diátaxis model so that each document answers a single type of ques
 
 ## Recent behavior notes
 
+- 2026-12-14: The dependency refresh updates Next.js, the Google Cloud SDKs, and the lint and test tools. npm 12.2.3 uses the explicit install-script allowlist. TypeScript 7.0.2 runs the standalone typecheck, and TypeScript 6.0.3 supplies the compiler API required by the ESLint parser. Node types track the deployed Node.js 24 runtime. The Postmaster client stays on `googleapis` 190 pending its v2 migration. Admin also adds pre-dispatch print cancellation and Revenue direct-payment operations. See [deployment](deployment.md) and the [API reference](api-reference.md).
+
 - 2026-11-09: Local-only KeyInvoice recovery reservation and manual-issued reconciliation MCP contract, authenticated actor binding, shared worker fencing, and opt-in disposable PostgreSQL concurrency tests. See [MCP recovery reference](mcp.md#keyinvoice-recovery-reservation-migration-required). Migration, deployment and live issuance remain separate approval gates.
 
 - 2026-10-27: MCP now uses finite, stateless HTTP POST responses. Optional GET streams return `405`, legacy message requests return `410`, client bridges use HTTP, and deployment safeguards require a `300s` timeout with request-based billing. The read-only `scripts/check-mcp-costs.ps1` checks streaming GETs and billable instance-hours (see `docs/mcp.md` and `docs/deployment.md`).

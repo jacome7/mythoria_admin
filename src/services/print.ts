@@ -26,6 +26,7 @@ type PrintOperation =
   | 'submit'
   | 'reconcile'
   | 'cancel'
+  | 'cancelBeforeDispatch'
   | 'reserveManual'
   | 'finalizeManual'
   | 'correctShipping'
@@ -48,7 +49,7 @@ function printEndpoint() {
   return { audience, url: `${base.replace(/\/$/, '')}/api/internal/print/command` };
 }
 
-async function getPrintIdTokenClient(audience: string) {
+export async function getPrintIdTokenClient(audience: string) {
   const impersonate = process.env.PRINT_IMPERSONATE_SERVICE_ACCOUNT?.trim();
   if (impersonate && process.env.NODE_ENV === 'development') {
     return new IdTokenClient({

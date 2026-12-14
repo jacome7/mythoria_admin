@@ -42,6 +42,7 @@ steps:
       - 'git-sha=${_GIT_SHA},cloud-build-id=$BUILD_ID'
       - '--quiet'
       # Existing Cloud Run environment variables.
+      # env-parity-preserved: DIRECT_PAYMENTS_ENABLED
       # env-parity-preserved: NODE_ENV,GOOGLE_CLIENT_ID,NEXTAUTH_URL,AUTH_URL,DB_PORT,MYTHORIA_DB,WORKFLOWS_DB,BACKOFFICE_DB
       # env-parity-preserved: GOOGLE_CLOUD_PROJECT_ID,WEBAPP_URL,ADMIN_URL,NEXT_PUBLIC_ADMIN_URL,NEXT_PUBLIC_APP_URL
       # env-parity-preserved: STORY_GENERATION_WORKFLOW_URL,NOTIFICATION_ENGINE_URL,DB_MAX_CONNECTIONS,REFERRAL_INTERNAL_AUDIENCE

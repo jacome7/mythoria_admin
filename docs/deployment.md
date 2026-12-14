@@ -51,8 +51,7 @@ This guide covers the deployment process for the Mythoria Admin Portal to Google
 ### 2. Local Development Environment
 
 - Google Cloud SDK installed and configured
-- Node.js 24.18.1 LTS installed locally (`.node-version` and `.nvmrc` pin this version)
-- npm 11.21.3 for local installs and container builds
+- Node.js 24.18.1 LTS and npm 12.2.3 installed locally (`.node-version`, `.nvmrc`, and `package.json` pin these versions)
 - Docker installed (for local testing)
 - Git repository access
 - Environment variables configured
@@ -199,6 +198,8 @@ substitutions:
 ```
 
 The deployment runtime is pinned to Node.js `24.18.1` LTS. Keep `_NODE_VERSION`, the Dockerfile default `NODE_VERSION`, `.node-version`, `.nvmrc`, `.npmrc`, and `package.json` `engines.node` aligned when the LTS version changes.
+
+Keep the Dockerfile's npm version aligned with `package.json` `packageManager`. npm 12 uses `allowScripts` in `package.json` to approve individual dependency install scripts. Review this list when a permitted dependency changes versions.
 
 The local deployment script reads `.node-version` and `package.json` `packageManager`, then runs install, lint, typecheck, test, and build commands through those pinned Node.js and npm versions. On Windows it also prefers `gcloud.cmd` and sets `CLOUDSDK_PYTHON` to a real Python executable when available, avoiding PowerShell wrapper and Windows Store Python alias failures.
 

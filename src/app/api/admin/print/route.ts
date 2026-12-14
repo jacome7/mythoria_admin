@@ -48,11 +48,13 @@ const requestSchema = z.discriminatedUnion('operation', [
     ticketId: z.string().uuid(),
     runImmediately: z.boolean().optional(),
   }),
-  z.object({
-    operation: z.literal('cancel'),
-    ticketId: z.string().uuid(),
-    reason: z.string().trim().min(1).max(500),
-  }),
+  ...(['cancel', 'cancelBeforeDispatch'] as const).map((operation) =>
+    z.object({
+      operation: z.literal(operation),
+      ticketId: z.string().uuid(),
+      reason: z.string().trim().min(1).max(500),
+    }),
+  ),
   z.object({
     operation: z.literal('select'),
     ticketId: z.string().uuid(),
@@ -148,7 +150,9 @@ export async function POST(request: Request) {
         return Response.json({ error: 'Linked print request not found' }, { status: 404 });
       }
       if (
-        !['get', 'reconcile', 'resolveProofIssue'].includes(command.operation) &&
+        !['get', 'reconcile', 'resolveProofIssue', 'cancelBeforeDispatch'].includes(
+          command.operation,
+        ) &&
         ['closed', 'resolved'].includes(ticket.status)
       ) {
         return Response.json({ error: 'Ticket is closed or resolved' }, { status: 409 });
@@ -170,7 +174,7 @@ export async function POST(request: Request) {
                 reason: command.reason,
               },
             }
-          : command.operation === 'cancel'
+          : command.operation === 'cancel' || command.operation === 'cancelBeforeDispatch'
             ? { metadata: { reason: command.reason } }
             : command.operation === 'selectShipping'
               ? {

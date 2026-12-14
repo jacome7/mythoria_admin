@@ -64,3 +64,7 @@ We organize documentation with the Diátaxis taxonomy so humans and agents can j
 ## Referral platform v1 (2026-09-09)
 
 See the [referral implementation and operations guide](docs/referrals.md) for this service's responsibilities, updated contracts, configuration, schema ownership and validation. The feature is implemented locally; production migration, deployment and pilot activation require their separate rollout checkpoints.
+
+## Direct payments
+
+`DIRECT_PAYMENTS_ENABLED` defaults to `false`. When enabled, legacy credit adjustments are retired; Revenue direct-payment operations proxy to the WebApp-owned ledger through its authenticated internal command API and record Admin audit events. Coordinate configuration and cutover with the [shared direct-payments guide](../docs/DIRECT_PAYMENTS.md). Local implementation does not authorize production migration, deployment or activation.

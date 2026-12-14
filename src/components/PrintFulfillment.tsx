@@ -31,6 +31,20 @@ interface PrintView {
   printRequestId?: string;
   provider: string;
   status: string;
+  canCancelBeforeDispatch?: boolean;
+  cancellationRequestedAt?: string;
+  cancellation?: {
+    at: string;
+    actor: string;
+    reason: string;
+    creditsReturned: number;
+    walletCentsReturned: number;
+    notifyPurchaser: boolean;
+  };
+  cancellationRefund?: {
+    externalCentsReturned: number;
+    externalStatus: 'pending' | 'review' | null;
+  };
   proofVersion: number;
   copies: number;
   binding: string;
@@ -772,6 +786,7 @@ export function PrintFulfillment({
           view.orderOrigin ??
           (view.proofOnly ? 'staff_proof' : view.adminOrder ? 'admin_order' : 'customer'),
         held: Boolean(view.holdReason),
+        cancellationRequested: Boolean(view.cancellationRequestedAt),
         proofSent: Boolean(view.proof?.sentAt),
         qaPassed: view.proof?.qaPassed,
         hasQuote: Boolean(quote),
@@ -781,6 +796,7 @@ export function PrintFulfillment({
   const editable = Boolean(
     view &&
     !closed &&
+    !view.cancellationRequestedAt &&
     !hasVendor &&
     orderState?.stage !== 'supplier' &&
     editableStatuses.includes(view.status),
@@ -870,6 +886,71 @@ export function PrintFulfillment({
               Provider {view.provider} · {view.copies} {view.copies === 1 ? 'copy' : 'copies'} ·{' '}
               {view.binding}
             </p>
+            {view.cancellationRequestedAt && !view.cancellation && (
+              <p className="alert alert-warning">
+                The purchaser requested cancellation on{' '}
+                {new Date(view.cancellationRequestedAt).toLocaleString()}. Dispatch is paused.
+              </p>
+            )}
+            {view.canCancelBeforeDispatch && (
+              <form
+                className="space-y-2 rounded-box border border-error/40 p-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run('cancelBeforeDispatch', { reason: cancelReason.trim() });
+                }}
+              >
+                <p className="font-semibold">Cancel before printing</p>
+                <p>This permanently stops fulfillment and starts any refund due.</p>
+                <label className="form-control">
+                  <span className="label-text">Cancellation reason</span>
+                  <textarea
+                    className="textarea textarea-bordered w-full"
+                    maxLength={500}
+                    required
+                    value={cancelReason}
+                    onChange={(event) => setCancelReason(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="btn btn-error btn-sm"
+                  disabled={busy || !cancelReason.trim()}
+                >
+                  Cancel order before printing
+                </button>
+              </form>
+            )}
+            {view.cancellation && (
+              <div className="space-y-1 rounded-box bg-base-200 p-3 wrap-anywhere">
+                <p>
+                  Canceled by {view.cancellation.actor} on{' '}
+                  {new Date(view.cancellation.at).toLocaleString()}
+                </p>
+                <p>{view.cancellation.reason}</p>
+                {view.cancellation.creditsReturned > 0 && (
+                  <p>{view.cancellation.creditsReturned} credits returned.</p>
+                )}
+                {view.cancellation.walletCentsReturned > 0 && (
+                  <p>
+                    €{(view.cancellation.walletCentsReturned / 100).toFixed(2)} returned to wallet.
+                  </p>
+                )}
+                {Boolean(view.cancellationRefund?.externalCentsReturned) && (
+                  <p>
+                    €{((view.cancellationRefund?.externalCentsReturned ?? 0) / 100).toFixed(2)}{' '}
+                    refunded to the original payment method.
+                  </p>
+                )}
+                {view.cancellationRefund?.externalStatus === 'pending' && (
+                  <p>The payment provider refund is pending.</p>
+                )}
+                {view.cancellationRefund?.externalStatus === 'review' && (
+                  <p>Review the outstanding refund in Direct payments.</p>
+                )}
+                {!view.cancellation.notifyPurchaser && <p>No customer charge to refund.</p>}
+              </div>
+            )}
             {fasterDelivery && (
               <p className="font-semibold">
                 Customer selected Faster delivery · Lulu GROUND

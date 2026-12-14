@@ -26,6 +26,8 @@ tags:
     description: Token consumption insights for AI-powered workflows.
   - name: Credits
     description: Credit package catalogue and manual adjustments.
+  - name: Revenue
+    description: Euro payment orders and ledger operations.
   - name: Pricing Services
     description: Service-to-credit conversion catalogue management.
   - name: Tickets
@@ -1005,7 +1007,7 @@ paths:
               properties:
                 operation:
                   type: string
-                  enum: [getConfig, setConfig, get, select, prepare, revise, hold, clear, correctShipping, submit, reconcile]
+                  enum: [getConfig, setConfig, get, select, prepare, revise, hold, clear, correctShipping, selectShipping, refreshShipping, correctSquareEdition, submit, reconcile, cancel, cancelBeforeDispatch, resolveProofIssue]
                 ticketId:
                   type: string
                   format: uuid
@@ -1031,7 +1033,7 @@ paths:
                   description: Required for select.
                 reason:
                   type: string
-                  description: Required for hold.
+                  description: Required for hold, correctSquareEdition, cancel, and cancelBeforeDispatch. Use cancelBeforeDispatch before a supplier reservation to stop preparation and start any refund due.
                 customerConfirmed:
                   type: boolean
                   enum: [true]
@@ -1061,6 +1063,64 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           description: The ticket or current fulfillment state does not allow the command.
+  /api/admin/direct-payments:
+    post:
+      tags: [Revenue]
+      summary: Read or manage the WebApp euro ledger as an admin
+      description: Requires an admin session and a trusted request origin. WebApp owns the ledger, payment provider interactions, and refund eligibility checks. Admin records the actor and outcome of mutations in its audit log.
+      security:
+        - AdminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation]
+              properties:
+                operation:
+                  type: string
+                  enum: [overview, grant, refund, failedEdit]
+                authorId:
+                  type: string
+                  format: uuid
+                  description: Required for grant. Optional for overview.
+                orderId:
+                  type: string
+                  format: uuid
+                  description: Required for refund.
+                jobId:
+                  type: string
+                  format: uuid
+                  description: Required for failedEdit.
+                amountCents:
+                  type: integer
+                  minimum: 1
+                  description: Required for grant and refund. Grants have a 100000-cent limit.
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 400
+                  description: Required for mutations.
+                requestKey:
+                  type: string
+                  format: uuid
+                  description: Required for mutations. Reuse the key when reconciling an unconfirmed outcome.
+      responses:
+        '200':
+          description: Recent orders, wallet entries and prices for overview, or the result of the mutation.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The ledger or current order state does not allow the operation.
+        '502':
+          description: No confirmation from WebApp. Reconcile before retrying.
+        '503':
+          description: The WebApp command endpoint is unavailable or unconfigured.
   /api/admin/print/manual:
     post:
       tags: [Tickets]

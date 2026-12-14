@@ -128,7 +128,12 @@ export default function RevenuePage() {
         <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <h1 className="text-3xl font-bold text-base-content mb-2">Revenue Analytics</h1>
-            <p className="text-base-content/70">Live view of credit sales and service usage.</p>
+            <p className="text-base-content/70">
+              Payments and service usage.{' '}
+              <a className="link link-primary" href="/revenue/payments">
+                Direct payments
+              </a>
+            </p>
           </div>
           <div className="form-control">
             <select

@@ -28,6 +28,8 @@ const countryNames = new Intl.DisplayNames(locale, { type: 'region', fallback: '
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const countries = alphabet
   .flatMap((first) => alphabet.map((last) => first + last))
+  // DisplayNames resolves obsolete codes (e.g. VD) to the same label as the current code (VN).
+  .filter((value) => new Intl.Locale('en-' + value).region === value)
   .map((value) => ({ label: countryNames.of(value), value }))
   .filter((country): country is { label: string; value: string } => Boolean(country.label))
   .sort((a, b) => a.label.localeCompare(b.label, locale));

@@ -165,6 +165,7 @@ function readLinkedOrderBatch(ticketIds: string[], requestIds: string[]) {
         string | null
       >`${printRequests.printingOptions}#>>'{premiumEdition,premiumBook,revision}'`,
       held: sql<boolean>`${fulfillments.holdReason} IS NOT NULL`,
+      cancellationRequested: sql<boolean>`${printRequests.printingOptions} ? 'cancellationRequestedAt'`,
       qaPassed: sql<boolean>`COALESCE(${fulfillments.proof}->'qaPassed' = 'true'::jsonb
         AND ${fulfillments.proof}->'qaCriticalCount' = '0'::jsonb, false)`,
       proofSent: sql<boolean>`${fulfillments.proofSentAt} IS NOT NULL`,
@@ -247,6 +248,7 @@ function queueRow(
     automaticReleaseScheduled: order?.automaticReleaseScheduled,
     releaseStopped: order?.releaseStopped,
     held: order?.held,
+    cancellationRequested: order?.cancellationRequested,
     proofSent: order?.proofSent,
     qaPassed: order?.qaPassed,
     hasQuote: order?.hasQuote,

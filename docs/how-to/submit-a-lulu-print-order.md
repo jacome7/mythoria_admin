@@ -23,6 +23,8 @@ Use **Assign to me** in the print queue to take ownership of an active ticket or
 
 ## 3. Confirm the delivery details
 
+The country selector lists the current code for each destination. If an older address shows a retired two-letter code, verify its destination before choosing the current country. Changing the country clears the previous subdivision and recipient tax ID. Check both again before submission.
+
 A paid ticket contains the shipping details captured at checkout. The purchaser receives the proof even when the parcel is a gift. For a new Admin order, staff review the proof on the ticket. Under **Delivery address source** choose one of the following.
 
 | Source                         | Manager input                                                                                                                                                                                                                                                                   |
