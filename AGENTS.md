@@ -117,3 +117,9 @@ The [daily job](docs/marketing-reporting.md) has its own image and runtime ident
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Local printer emails
+
+South Spirit defaults to pickup. Other local printers default to shipping. Pickup drafts omit the customer’s address, phone, email and tax details. Changing the delivery method or message requires a fresh preview. The Gmail adapter adds the configured sender’s signature at send time.
+
+Only an authenticated Admin can request urgent local dispatch during an active purchaser review. Require the current delivered proof, an inbox check, a fresh preview and a private reason of 10–500 characters. This exception bypasses only the wait for approval or expiry. Keep objections, delivery failures, payment, holds, cancellation, QA and supplier locks enforced. Never record purchaser consent or apply this exception to automatic dispatch or Lulu.

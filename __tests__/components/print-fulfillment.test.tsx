@@ -376,6 +376,7 @@ it('saves an active printer and requires a fresh preview and inbox check before 
   fireEvent.click(screen.getByRole('button', { name: 'Save printer' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Preview printer email' }));
   expect(await screen.findByText('One paperback to Street in Lisbon')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Urgent release options' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send print request' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('I checked the inbox and reviewed proof version 3.'));
   expect(screen.getByRole('button', { name: 'Send print request' })).toBeEnabled();
@@ -394,6 +395,196 @@ it('saves an active printer and requires a fresh preview and inbox check before 
       ([, init]) => init?.body && JSON.parse(init.body).operation === 'sendPrinter',
     ),
   ).toHaveLength(1);
+});
+
+it('keeps pickup and shipping drafts separate and sends the exact body last previewed', async () => {
+  const partner = { id: 'printer', name: 'South Spirit', email: 'printer@example.com' };
+  const pickup = 'Podem avisar quando estiver pronto para recolha?\n\nObrigado,';
+  const ship = 'Podem enviar para Rua da Escola, Lisboa?\n\nObrigado,';
+  const assignedOrder = {
+    ...manualOrder,
+    partner,
+    printerEmailDefaults: { pickup, ship, deliveryMethod: 'pickup' },
+  };
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === '/api/admin/partners') {
+      return json([{ ...partner, status: 'active', type: 'printer' }]);
+    }
+    const { operation, bodyText, subject } = JSON.parse(init.body);
+    if (operation === 'previewPrinter') {
+      return json({
+        toEmail: partner.email,
+        subject,
+        bodyText,
+        previewId: 'secure-preview',
+        files: ['cover.pdf', 'interior.pdf'],
+      });
+    }
+    if (operation === 'sendPrinter') return json({ ...assignedOrder, status: 'manual_sent' });
+    return json(assignedOrder);
+  });
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+
+  const body = await screen.findByRole('textbox', { name: 'Email body' });
+  const edit = '  Vamos recolher na sexta-feira.\n\nObrigado,\n';
+  const shipEdit = 'Enviar para a Rua da Escola, Lisboa.\n\nObrigado,';
+  expect(screen.getByRole('radio', { name: 'Pickup' })).toBeChecked();
+  expect(body).toHaveValue(pickup);
+  fireEvent.change(body, { target: { value: edit } });
+  fireEvent.click(screen.getByRole('button', { name: 'Preview printer email' }));
+  expect(
+    await screen.findByText('Gmail appends the configured signature when sending.'),
+  ).toBeVisible();
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Ship to customer' }));
+  expect(body).toHaveValue(ship);
+  expect(screen.queryByRole('button', { name: 'Send print request' })).not.toBeInTheDocument();
+  fireEvent.change(body, { target: { value: '  \n' } });
+  expect(screen.getByRole('button', { name: 'Preview printer email' })).toBeDisabled();
+  fireEvent.change(body, { target: { value: shipEdit } });
+  fireEvent.click(screen.getByRole('button', { name: 'Preview printer email' }));
+  await screen.findByRole('button', { name: 'Send print request' });
+  fireEvent.click(screen.getByRole('radio', { name: 'Pickup' }));
+  expect(body).toHaveValue(edit);
+  fireEvent.click(screen.getByRole('button', { name: 'Preview printer email' }));
+  const send = await screen.findByRole('button', { name: 'Send print request' });
+  expect(send).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('I checked the inbox and reviewed proof version 3.'));
+  fireEvent.click(send);
+
+  expect(await screen.findByText(/The proof was sent to the printer/)).toBeVisible();
+  const commands = fetchMock.mock.calls
+    .filter(([, init]) => init?.body)
+    .map(([, init]) => JSON.parse(init.body));
+  expect(commands).toEqual([
+    expect.objectContaining({ operation: 'get' }),
+    expect.objectContaining({
+      operation: 'previewPrinter',
+      deliveryMethod: 'pickup',
+      bodyText: edit,
+    }),
+    expect.objectContaining({
+      operation: 'previewPrinter',
+      deliveryMethod: 'ship',
+      bodyText: shipEdit,
+    }),
+    expect.objectContaining({
+      operation: 'previewPrinter',
+      deliveryMethod: 'pickup',
+      bodyText: edit,
+    }),
+    expect.objectContaining({
+      operation: 'sendPrinter',
+      deliveryMethod: 'pickup',
+      bodyText: edit,
+      checkedInbox: true,
+      previewId: 'secure-preview',
+    }),
+  ]);
+});
+
+describe('urgent printer release', () => {
+  const partner = { id: 'printer', name: 'South Spirit', email: 'printer@example.com' };
+  const pendingOrder = {
+    ...manualOrder,
+    partner,
+    orderOrigin: 'customer',
+    review: { status: 'awaiting_response', deadline: '2026-12-16T00:00:00Z' },
+  };
+  const preview = {
+    toEmail: partner.email,
+    subject: 'Print request',
+    bodyText: 'One paperback to Street in Lisbon',
+    previewId: 'secure-preview',
+    files: ['cover.pdf', 'interior.pdf'],
+  };
+
+  function setup(overrides: object = {}) {
+    const order = { ...pendingOrder, ...overrides };
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url === '/api/admin/partners') {
+        return json([{ ...partner, status: 'active', type: 'printer' }]);
+      }
+      const { operation } = JSON.parse(init.body);
+      if (operation === 'previewPrinter') return json(preview);
+      if (operation === 'sendPrinter') return json({ ...order, status: 'manual_sent' });
+      return json(order);
+    });
+    render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  }
+
+  it('requires a current email preview, an inbox check and a reason to release early', async () => {
+    setup();
+    expect(
+      await screen.findByText(/Standard sending opens when the purchaser approves/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Urgent release options' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview printer email' }));
+
+    const standardSend = await screen.findByRole('button', { name: 'Send print request' });
+    expect(standardSend).toBeDisabled();
+    expect(standardSend).toHaveAccessibleDescription(/Standard sending opens/);
+    expect(
+      screen.queryByRole('button', { name: 'Send urgent print request' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Urgent release options' }));
+
+    expect(screen.getByText(/The printer may start production immediately/)).toBeVisible();
+    const send = screen.getByRole('button', { name: 'Send urgent print request' });
+    const reason = screen.getByLabelText(/Reason for urgent release/);
+    expect(send).toBeDisabled();
+    fireEvent.change(reason, { target: { value: '  Too short  ' } });
+    fireEvent.click(screen.getByLabelText('I checked the inbox and reviewed proof version 3.'));
+    expect(send).toBeDisabled();
+    fireEvent.change(reason, { target: { value: '  Meet the agreed deadline.  ' } });
+    expect(standardSend).toBeDisabled();
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+
+    expect(await screen.findByText(/The proof was sent to the printer/)).toBeVisible();
+    const sent = fetchMock.mock.calls
+      .filter(([, init]) => init?.body)
+      .map(([, init]) => JSON.parse(init.body))
+      .filter(({ operation }) => operation === 'sendPrinter');
+    expect(sent).toEqual([
+      expect.objectContaining({
+        checkedInbox: true,
+        previewId: preview.previewId,
+        proofVersion: 3,
+        urgentReason: 'Meet the agreed deadline.',
+      }),
+    ]);
+  });
+
+  it.each([
+    ['the proof is undelivered', { proof: { ...manualOrder.proof, sentAt: null } }],
+    ['the purchaser objected', { review: { status: 'objection' } }],
+    ['the order is held', { status: 'held', holdReason: 'Shipping address issue' }],
+    [
+      'an unresolved issue exists for this proof',
+      {
+        reviewIssues: [
+          {
+            id: 'review-issue-1',
+            proofVersion: 3,
+            reason: 'The purchaser requested a correction.',
+            reportedAt: '2026-12-15T10:00:00.000Z',
+            urgency: 'hold',
+          },
+        ],
+      },
+    ],
+    ['the order is a staff proof', { proofOnly: true, orderOrigin: 'staff_proof' }],
+  ])('does not disclose urgent release if %s', async (_label, overrides) => {
+    setup(overrides);
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview printer email' }));
+    await screen.findByRole('button', { name: 'Send print request' });
+    expect(
+      screen.queryByRole('button', { name: 'Urgent release options' }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 it('allows assigning a printer during active preparation without exposing release or proof edits', async () => {

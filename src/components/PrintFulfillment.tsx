@@ -27,10 +27,17 @@ interface LuluQuote extends LuluShippingQuote {
   fastestShippingLevel?: string;
 }
 
+type PrinterDeliveryMethod = 'pickup' | 'ship';
+
 interface PrintView {
   printRequestId?: string;
   title?: string;
   partner?: { id: string; name: string; email: string } | null;
+  printerEmailDefaults?: {
+    pickup: string;
+    ship: string;
+    deliveryMethod: PrinterDeliveryMethod;
+  };
   provider: string;
   status: string;
   canCancelBeforeDispatch?: boolean;
@@ -676,12 +683,16 @@ function ManualPrint({
   view,
   busy,
   ready,
+  reviewPending,
+  urgentReleaseAvailable,
   run,
 }: {
   ticketId: string;
   view: PrintView;
   busy: boolean;
   ready: boolean;
+  reviewPending: boolean;
+  urgentReleaseAvailable: boolean;
   run: (operation: string, extra?: Record<string, unknown>) => Promise<void>;
 }) {
   const [printers, setPrinters] = useState<{ id: string; name: string; email: string }[]>([]);
@@ -690,11 +701,19 @@ function ManualPrint({
     (view.proofOnly ? 'Prova de impressão' : 'Livro para impressão') +
       (view.title ? ` — ${view.title}` : ''),
   );
-  const [bodyText, setBodyText] = useState('');
+  const [selectedDeliveryMethod, setSelectedDeliveryMethod] = useState<PrinterDeliveryMethod>();
+  const [bodyEdits, setBodyEdits] = useState<
+    Partial<Record<PrinterDeliveryMethod | 'legacy', string>>
+  >({});
   const [preview, setPreview] = useState<PrinterPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [message, setMessage] = useState('');
   const [checkedInbox, setCheckedInbox] = useState(false);
+  const [urgentOpen, setUrgentOpen] = useState(false);
+  const [urgentReason, setUrgentReason] = useState('');
+  const reviewPendingId = useId();
+  const urgentReleaseId = useId();
+  const deliveryMethodName = useId();
   useEffect(() => {
     const controller = new AbortController();
     void fetch('/api/admin/partners', { signal: controller.signal })
@@ -715,11 +734,34 @@ function ManualPrint({
       });
     return () => controller.abort();
   }, []);
-  const clearPreview = () => {
-    setPreview(null);
+  const closeUrgentRelease = () => {
+    setUrgentOpen(false);
+    setUrgentReason('');
     setCheckedInbox(false);
   };
-  const draft = { subject, bodyText, proofVersion: view.proofVersion };
+  const clearPreview = () => {
+    setPreview(null);
+    closeUrgentRelease();
+  };
+  const defaults = view.printerEmailDefaults;
+  const deliveryMethod = defaults && (selectedDeliveryMethod ?? defaults.deliveryMethod);
+  const bodyKey = deliveryMethod ?? 'legacy';
+  const bodyText = bodyEdits[bodyKey] ?? (deliveryMethod ? (defaults?.[deliveryMethod] ?? '') : '');
+  const draft = {
+    subject,
+    bodyText,
+    proofVersion: view.proofVersion,
+    ...(deliveryMethod && { deliveryMethod }),
+  };
+  const send = (previewId: string, reason?: string) => {
+    clearPreview();
+    void run('sendPrinter', {
+      ...draft,
+      previewId,
+      checkedInbox: true,
+      ...(reason && { urgentReason: reason }),
+    });
+  };
   const previewEmail = async () => {
     setPreviewing(true);
     clearPreview();
@@ -741,9 +783,27 @@ function ManualPrint({
     view.partner.name === activePartner.name &&
     view.partner.email === activePartner.email,
   );
+  const inboxCheck = (
+    <label className="flex gap-2">
+      <input
+        type="checkbox"
+        checked={checkedInbox}
+        onChange={(event) => setCheckedInbox(event.target.checked)}
+      />
+      {view.proofOnly || view.adminOrder
+        ? 'I reviewed proof version'
+        : 'I checked the inbox and reviewed proof version'}{' '}
+      {view.proofVersion}.
+    </label>
+  );
   return (
     <fieldset className="space-y-2" disabled={busy || previewing}>
       <legend className="font-semibold">Print partner email</legend>
+      {reviewPending && (
+        <p id={reviewPendingId}>
+          Standard sending opens when the purchaser approves the proof or the review window ends.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <select
           aria-label="Printer"
@@ -777,6 +837,33 @@ function ManualPrint({
       </div>
       {assigned && view.status !== 'preparing' && view.proof?.qaPassed && (
         <>
+          {deliveryMethod && (
+            <fieldset className="space-y-1">
+              <legend>Delivery method</legend>
+              <div className="flex flex-wrap gap-4">
+                {(
+                  [
+                    ['pickup', 'Pickup'],
+                    ['ship', 'Ship to customer'],
+                  ] as const
+                ).map(([method, label]) => (
+                  <label key={method} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      className="radio radio-sm"
+                      name={deliveryMethodName}
+                      checked={deliveryMethod === method}
+                      onChange={() => {
+                        setSelectedDeliveryMethod(method);
+                        clearPreview();
+                      }}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <label className="block">
             Email subject
             <input
@@ -790,13 +877,15 @@ function ManualPrint({
             />
           </label>
           <label className="block">
-            Additional message to printer
+            {deliveryMethod ? 'Email body' : 'Additional message to printer'}
             <textarea
               className="textarea textarea-bordered w-full"
+              rows={deliveryMethod ? 10 : undefined}
               value={bodyText}
               maxLength={5000}
               onChange={(event) => {
-                setBodyText(event.target.value);
+                const text = event.target.value;
+                setBodyEdits((edits) => ({ ...edits, [bodyKey]: text }));
                 clearPreview();
               }}
             />
@@ -804,7 +893,7 @@ function ManualPrint({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={!subject.trim()}
+            disabled={!subject.trim() || Boolean(deliveryMethod && !bodyText.trim())}
             onClick={() => void previewEmail()}
           >
             {previewing ? 'Loading email preview…' : 'Preview printer email'}
@@ -814,6 +903,9 @@ function ManualPrint({
               <p>To {preview.toEmail}</p>
               <p className="font-semibold">{preview.subject}</p>
               <p className="whitespace-pre-wrap break-words">{preview.bodyText}</p>
+              {deliveryMethod && (
+                <p className="text-sm">Gmail appends the configured signature when sending.</p>
+              )}
               {preview.downloadLinks ? (
                 <ul>
                   <li>
@@ -840,34 +932,55 @@ function ManualPrint({
               ) : (
                 <p>PDF attachments {preview.files.join(' · ')}</p>
               )}
-              {ready && (
-                <label className="flex gap-2">
-                  <input
-                    type="checkbox"
-                    checked={checkedInbox}
-                    onChange={(event) => setCheckedInbox(event.target.checked)}
-                  />
-                  {view.proofOnly || view.adminOrder
-                    ? 'I reviewed proof version'
-                    : 'I checked the inbox and reviewed proof version'}{' '}
-                  {view.proofVersion}.
-                </label>
-              )}
+              {ready && inboxCheck}
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 disabled={!ready || !checkedInbox}
-                onClick={() => {
-                  clearPreview();
-                  void run('sendPrinter', {
-                    ...draft,
-                    previewId: preview.previewId,
-                    checkedInbox: true,
-                  });
-                }}
+                aria-describedby={reviewPending ? reviewPendingId : undefined}
+                onClick={() => send(preview.previewId)}
               >
                 Send print request
               </button>
+              {urgentReleaseAvailable && (
+                <div className="space-y-2 border-t border-base-300 pt-2">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-expanded={urgentOpen}
+                    aria-controls={urgentReleaseId}
+                    onClick={() => (urgentOpen ? closeUrgentRelease() : setUrgentOpen(true))}
+                  >
+                    {urgentOpen ? 'Close urgent release' : 'Urgent release options'}
+                  </button>
+                  <div id={urgentReleaseId} hidden={!urgentOpen} className="space-y-2">
+                    <p className="alert alert-warning">
+                      Sending now ends the purchaser’s opportunity to approve the proof before
+                      dispatch. The printer may start production immediately.
+                    </p>
+                    {inboxCheck}
+                    <label className="block">
+                      Reason for urgent release (10–500 characters)
+                      <textarea
+                        className="textarea textarea-bordered w-full"
+                        required
+                        minLength={10}
+                        maxLength={500}
+                        value={urgentReason}
+                        onChange={(event) => setUrgentReason(event.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-warning btn-sm"
+                      disabled={!checkedInbox || urgentReason.trim().length < 10}
+                      onClick={() => send(preview.previewId, urgentReason.trim())}
+                    >
+                      Send urgent print request
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>
@@ -1213,15 +1326,29 @@ export function PrintFulfillment({
     (status === 'pending' ||
       status === 'manual_review' ||
       (view?.provider === 'lulu' && status === 'proof_ready' && !view.proof?.supplierValidated));
-  const ready =
+  const proofReady =
     editable &&
     view?.status === 'proof_ready' &&
     view.proof?.qaPassed &&
     (Boolean(view.proof.sentAt) || skipInboxCheck) &&
-    (skipInboxCheck ||
-      view.review?.status === 'approved' ||
-      view.review?.status === 'window_ended') &&
     !onHold;
+  const ready =
+    proofReady &&
+    (skipInboxCheck ||
+      view?.review?.status === 'approved' ||
+      view?.review?.status === 'window_ended');
+  const reviewPending =
+    proofReady && !skipInboxCheck && view?.review?.status === 'awaiting_response';
+  const urgentReleaseAvailable =
+    reviewPending &&
+    !view.vendor &&
+    (view.orderOrigin === undefined || view.orderOrigin === 'customer') &&
+    !view.reviewIssues?.some(
+      (issue) =>
+        issue.proofVersion === view.proofVersion &&
+        !issue.resolvedAt &&
+        issue.urgency !== 'stale_version',
+    );
   const needsFreshReview = Boolean(
     editable &&
     !onHold &&
@@ -1495,6 +1622,8 @@ export function PrintFulfillment({
                 view={view}
                 ticketId={ticketId}
                 ready={Boolean(ready)}
+                reviewPending={Boolean(reviewPending)}
+                urgentReleaseAvailable={Boolean(urgentReleaseAvailable)}
                 busy={busy}
                 run={run}
               />

@@ -33,7 +33,8 @@ const printerMessageSchema = {
   ticketId: z.uuid(),
   proofVersion: z.number().int().positive(),
   subject: z.string().trim().min(1).max(200),
-  bodyText: z.string().trim().max(5000),
+  bodyText: z.string(),
+  deliveryMethod: z.enum(['pickup', 'ship']).optional(),
 };
 
 const requestSchema = z.discriminatedUnion('operation', [
@@ -81,6 +82,7 @@ const requestSchema = z.discriminatedUnion('operation', [
     ...printerMessageSchema,
     previewId: z.string().regex(/^[a-f0-9]{64}$/),
     checkedInbox: z.literal(true),
+    urgentReason: z.string().trim().min(10).max(500).optional(),
   }),
   z.object({
     operation: z.literal('verifyPrinter'),
@@ -188,8 +190,13 @@ function commandAuditMetadata(command: z.infer<typeof requestSchema>) {
       return { proofVersion: command.proofVersion, proofIdentity: command.proofIdentity };
     case 'assignPrinter':
       return { proofVersion: command.proofVersion, partnerId: command.partnerId };
-    case 'revise':
     case 'sendPrinter':
+      return {
+        proofVersion: command.proofVersion,
+        ...(command.deliveryMethod && { deliveryMethod: command.deliveryMethod }),
+        ...(command.urgentReason && { urgentReason: command.urgentReason }),
+      };
+    case 'revise':
       return { proofVersion: command.proofVersion };
     case 'selectShipping':
       return { shippingLevel: command.shippingLevel, proofVersion: command.proofVersion };
@@ -206,6 +213,13 @@ export async function POST(request: Request) {
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Invalid print command' }, { status: 400 });
   const command = parsed.data;
+  if (command.operation === 'previewPrinter' || command.operation === 'sendPrinter') {
+    const trimmed = command.bodyText.trim();
+    if (!command.deliveryMethod) command.bodyText = trimmed;
+    if (command.bodyText.length > 5000 || (command.deliveryMethod && !trimmed)) {
+      return Response.json({ error: 'Invalid print command' }, { status: 400 });
+    }
+  }
   try {
     let input: Record<string, unknown> = {};
     let previousSettings: PrintSettings | undefined;

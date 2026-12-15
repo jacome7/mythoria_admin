@@ -82,10 +82,93 @@ it('previews without a send, then only accepts a pinned preview with the inbox c
   );
 });
 
+it('forwards the trimmed urgent reason with the authenticated actor and records it in the audit', async () => {
+  const urgentReason = 'Meet the agreed deadline.';
+  const result = await POST(
+    request('sendPrinter', {
+      ...draft,
+      previewId,
+      checkedInbox: true,
+      urgentReason: `  ${urgentReason}  `,
+      actor: 'forged@example.test',
+    }),
+  );
+  expect(result.status).toBe(200);
+  expect(callPrintDomain).toHaveBeenCalledWith(
+    'sendPrinter',
+    { ...draft, ticketId, printRequestId, previewId, checkedInbox: true, urgentReason },
+    'admin@mythoria.pt',
+  );
+  expect(logAdminAudit).toHaveBeenCalledWith({
+    action: 'print.sendPrinter',
+    actorEmail: 'admin@mythoria.pt',
+    entityType: 'print',
+    entityId: ticketId,
+    metadata: { proofVersion: draft.proofVersion, urgentReason },
+  });
+});
+
+it.each(['previewPrinter', 'sendPrinter'])(
+  'forwards the full edited body and selected delivery method for %s',
+  async (operation) => {
+    const bodyText = '  Vamos recolher na gráfica.\n\nObrigado,\n';
+    const approval = operation === 'sendPrinter' ? { previewId, checkedInbox: true } : {};
+    const input = { ...draft, bodyText, deliveryMethod: 'pickup', ...approval };
+    expect((await POST(request(operation, input))).status).toBe(200);
+    expect(callPrintDomain).toHaveBeenCalledWith(
+      operation,
+      { ...input, ticketId, printRequestId },
+      'admin@mythoria.pt',
+    );
+  },
+);
+
+it('rejects a blank full body or unrecognized delivery method', async () => {
+  expect(
+    (await POST(request('previewPrinter', { ...draft, deliveryMethod: 'ship', bodyText: ' \n ' })))
+      .status,
+  ).toBe(400);
+  expect(
+    (
+      await POST(
+        request('previewPrinter', { ...draft, deliveryMethod: 'unknown', bodyText: 'Hello' }),
+      )
+    ).status,
+  ).toBe(400);
+  expect(callPrintDomain).not.toHaveBeenCalled();
+});
+
+it.each([
+  { urgentReason: '   Too short   ' },
+  { urgentReason: 'x'.repeat(501) },
+  { urgentReason: null },
+  { urgentReason: 'Meet the agreed deadline.', checkedInbox: false },
+  { urgentReason: 'Meet the agreed deadline.', previewId: undefined },
+])('rejects invalid urgent dispatch input %# without calling the print service', async (input) => {
+  expect(
+    (await POST(request('sendPrinter', { ...draft, previewId, checkedInbox: true, ...input })))
+      .status,
+  ).toBe(400);
+  expect(callPrintDomain).not.toHaveBeenCalled();
+  expect(logAdminAudit).not.toHaveBeenCalled();
+});
+
 it('only lets closed orders verify an existing delivery', async () => {
   setTicket('closed');
   expect(
     (await POST(request('sendPrinter', { ...draft, previewId, checkedInbox: true }))).status,
+  ).toBe(409);
+  expect(
+    (
+      await POST(
+        request('sendPrinter', {
+          ...draft,
+          previewId,
+          checkedInbox: true,
+          urgentReason: 'Meet the agreed deadline.',
+        }),
+      )
+    ).status,
   ).toBe(409);
   expect(
     (
