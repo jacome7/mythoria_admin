@@ -110,6 +110,7 @@ interface PrintView {
     proofIdentity?: string;
     canAcceptLayout?: boolean;
     canFixLayout?: boolean;
+    canRecheckLayout?: boolean;
     layoutAccepted?: { actor: string; acceptedAt: string } | null;
     findings?: PrintFinding[];
     correction?: { available: boolean; attempts: string[]; algorithm: string };
@@ -1029,6 +1030,13 @@ function findingMessage(finding: PrintFinding) {
     case 'missing_content':
     case 'content_validation':
       return `Expected book content could not be verified${page}. Check the PDF against the manuscript.`;
+    case 'chapter_content_missing': {
+      const [firstPage, lastPage] = finding.pageNumbers ?? [];
+      const range = lastPage === undefined ? page : ` on pages ${firstPage}–${lastPage}`;
+      return `The full text of ${chapter.toLowerCase()} could not be verified${range}.`;
+    }
+    case 'chapter_illustrations_missing':
+      return 'A chapter illustration is missing from the interior PDF.';
     case 'corrupt_pdf':
     case 'pdf_invalid':
       return 'A print PDF could not be read. Generate a valid PDF before release.';
@@ -1076,16 +1084,18 @@ function ProofLayout({
   run: (operation: string, extra?: Record<string, unknown>) => Promise<void>;
 }) {
   const findings = proof.findings ?? [];
-  const activeFindings = proof.layoutAccepted
-    ? findings.filter((finding) => finding.severity === 'critical')
-    : findings;
-  const hasCriticalFinding = activeFindings.some((finding) => finding.severity === 'critical');
+  const criticalFindings = findings.filter((finding) => finding.severity === 'critical');
+  const warnings = findings.filter((finding) => finding.severity === 'warning');
+  const orderedFindings = proof.layoutAccepted
+    ? criticalFindings
+    : [...criticalFindings, ...warnings];
+  const hasCriticalFinding = criticalFindings.length > 0;
   const isCoverFinding = (finding: PrintFinding) =>
     finding.code.startsWith('cover_') || finding.code === 'spine_text_not_allowed';
-  const coverFinding = activeFindings.some(isCoverFinding);
+  const coverFinding = orderedFindings.some(isCoverFinding);
   const interiorPages = Array.from(
     new Set(
-      activeFindings.flatMap((finding) =>
+      orderedFindings.flatMap((finding) =>
         isCoverFinding(finding) ? [] : (finding.pageNumbers ?? []),
       ),
     ),
@@ -1098,16 +1108,30 @@ function ProofLayout({
     proof.canAcceptLayout &&
     !proof.layoutAccepted;
   const canFix = editable && proofIdentity && !hasCriticalFinding && proof.canFixLayout;
+  const canRecheck = editable && proofIdentity && proof.canRecheckLayout;
   return (
     <section className="space-y-2" aria-label="Current proof">
-      {activeFindings.length > 0 && (
+      {orderedFindings.length > 0 && (
         <ul className="list-disc space-y-1 pl-5">
-          {activeFindings.map((finding, index) => (
-            <li key={`${finding.code}-${index}`}>{findingMessage(finding)}</li>
+          {orderedFindings.map((finding, index) => (
+            <li key={`${finding.code}-${index}`}>
+              <strong>{finding.severity === 'critical' ? 'Blocks printing' : 'Warning'}</strong>
+              {' · '}
+              <span>{findingMessage(finding)}</span>
+            </li>
           ))}
         </ul>
       )}
       {proof.layoutAccepted && <p>Layout accepted for proof version {proofVersion}.</p>}
+      {canAccept && warnings.some((finding) => finding.code === 'inline_font_size_override') && (
+        <p>Check that the affected text is readable before accepting the layout.</p>
+      )}
+      {canAccept && (
+        <p>
+          Accepting resumes preparation. For customer orders, the purchaser receives the proof by
+          email once the remaining checks pass.
+        </p>
+      )}
       {!findings.length && proof.issues?.includes('image_below_300_ppi') && (
         <p>An image is below 300 PPI.</p>
       )}
@@ -1128,6 +1152,16 @@ function ProofLayout({
           <a className="link" href={proof.coverUrl} target="_blank" rel="noreferrer">
             View cover
           </a>
+        )}
+        {canRecheck && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={busy}
+            onClick={() => void run('recheckLayout', { proofVersion, proofIdentity })}
+          >
+            Recheck current proof
+          </button>
         )}
         {canFix && (
           <button
@@ -1237,6 +1271,7 @@ export function PrintFulfillment({
               'revise',
               'acceptLayout',
               'fixLayout',
+              'recheckLayout',
               'assignPrinter',
               'retryPrinter',
             ].includes(operation))
@@ -1464,6 +1499,8 @@ export function PrintFulfillment({
               <p role="status">Preparing and checking the proof files…</p>
             ) : activeOperation === 'acceptLayout' ? (
               <p role="status">Recording layout acceptance…</p>
+            ) : activeOperation === 'recheckLayout' ? (
+              <p role="status">Rechecking the current proof…</p>
             ) : activeOperation === 'sendPrinter' ? (
               <p role="status">Sending the print request…</p>
             ) : null}
@@ -1974,7 +2011,9 @@ export function PrintFulfillment({
                     ? view.proofOnly
                       ? 'Prepare a staff proof from the corrected published edition.'
                       : 'Put the order on hold and bind the corrected published edition to generate a new proof.'
-                    : 'Correct the source issue and choose Revise proof to generate new files.'
+                    : view.proof.canRecheckLayout
+                      ? 'Recheck the current proof. If chapter text is still missing, correct the source and choose Revise proof.'
+                      : 'Correct the source issue and choose Revise proof to generate new files.'
                   : 'Review the preparation issue, then prepare the proof again once it is resolved.'}
               </p>
             )}

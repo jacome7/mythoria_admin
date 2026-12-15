@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { PrintFulfillment, PrintSettings } from '@/components/PrintFulfillment';
 
 const ticketId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -726,6 +726,79 @@ it('links a critical cover finding to the cover and blocks both corrective actio
   expect(screen.queryByRole('link', { name: 'View page 1' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Fix automatically' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Accept current layout' })).not.toBeInTheDocument();
+});
+
+it('shows missing chapter text before the font-size warning and requires a successful recheck before acceptance', async () => {
+  const proofIdentity = 'e'.repeat(64);
+  const fontSize = { code: 'inline_font_size_override', severity: 'warning', pageNumbers: [15] };
+  const blocked = {
+    ...quotedOrder,
+    status: 'manual_review',
+    proof: {
+      ...quotedOrder.proof,
+      qaPassed: false,
+      proofIdentity,
+      canRecheckLayout: true,
+      findings: [
+        fontSize,
+        {
+          code: 'chapter_content_missing',
+          severity: 'critical',
+          chapterNumber: 2,
+          pageNumbers: [13, 18],
+        },
+      ],
+    },
+  };
+  const verified = {
+    ...blocked,
+    proof: {
+      ...blocked.proof,
+      canRecheckLayout: false,
+      canAcceptLayout: true,
+      findings: [fontSize],
+    },
+  };
+  fetchMock
+    .mockResolvedValueOnce(json(blocked))
+    .mockResolvedValueOnce(json(verified))
+    .mockResolvedValueOnce(
+      json({
+        ...verified,
+        status: 'pending',
+        proof: {
+          ...verified.proof,
+          layoutAccepted: { actor: 'admin@example.test', acceptedAt: '2026-12-15T10:00:00Z' },
+        },
+      }),
+    );
+
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+
+  const findings = within(
+    await screen.findByRole('region', { name: 'Current proof' }),
+  ).getAllByRole('listitem');
+  expect(findings[0]).toHaveTextContent(
+    'Blocks printing · The full text of chapter 2 could not be verified on pages 13–18.',
+  );
+  expect(findings[1]).toHaveTextContent(
+    'Warning · Some chapter text uses a different font size on page 15.',
+  );
+  expect(screen.getByRole('link', { name: 'View page 13' })).toHaveAttribute(
+    'href',
+    'https://print.example/interior#page=13',
+  );
+  expect(screen.queryByRole('button', { name: 'Accept current layout' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck current proof' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept current layout' }));
+  expect(await screen.findByText('Layout accepted for proof version 3.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
+  expect(fetchMock.mock.calls.slice(1).map(([, request]) => JSON.parse(request.body))).toEqual([
+    { operation: 'recheckLayout', ticketId, proofVersion: 3, proofIdentity },
+    { operation: 'acceptLayout', ticketId, proofVersion: 3, proofIdentity },
+  ]);
 });
 
 it.each(['lulu', 'manual'])(

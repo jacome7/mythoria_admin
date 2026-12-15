@@ -63,7 +63,7 @@ const requestSchema = z.discriminatedUnion('operation', [
     ticketId: z.uuid(),
     proofVersion: z.number().int().positive(),
   }),
-  ...(['acceptLayout', 'fixLayout'] as const).map((operation) =>
+  ...(['acceptLayout', 'fixLayout', 'recheckLayout'] as const).map((operation) =>
     z.object({
       operation: z.literal(operation),
       ticketId: z.uuid(),
@@ -188,6 +188,7 @@ function commandAuditMetadata(command: z.infer<typeof requestSchema>) {
       return { reservationId: command.reservationId };
     case 'acceptLayout':
     case 'fixLayout':
+    case 'recheckLayout':
       return { proofVersion: command.proofVersion, proofIdentity: command.proofIdentity };
     case 'assignPrinter':
       return { proofVersion: command.proofVersion, partnerId: command.partnerId };

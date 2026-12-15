@@ -91,6 +91,43 @@ it.each([
   },
 );
 
+it('rechecks only a versioned proof for the linked open ticket and audits the command', async () => {
+  const command = {
+    operation: 'recheckLayout',
+    ticketId: id,
+    proofVersion: 3,
+    proofIdentity: 'a'.repeat(64),
+  };
+  expect((await POST(req({ ...command, proofIdentity: undefined }))).status).toBe(400);
+  jest.mocked(TicketService.getTicketById).mockResolvedValueOnce({
+    id,
+    category: 'print_request',
+    status: 'closed',
+    metadata: { printRequestId: printId },
+  } as never);
+  expect((await POST(req(command))).status).toBe(409);
+  expect(callPrintDomain).not.toHaveBeenCalled();
+
+  expect((await POST(req({ ...command, printRequestId: 'forged' }))).status).toBe(200);
+  expect(callPrintDomain).toHaveBeenCalledWith(
+    'recheckLayout',
+    {
+      ticketId: id,
+      printRequestId: printId,
+      proofVersion: 3,
+      proofIdentity: command.proofIdentity,
+    },
+    'admin@mythoria.pt',
+  );
+  expect(logAdminAudit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: 'print.recheckLayout',
+      entityId: id,
+      metadata: { proofVersion: 3, proofIdentity: command.proofIdentity },
+    }),
+  );
+});
+
 it('requires explicit customer confirmation before correcting an address', async () => {
   const response = await POST(
     req({

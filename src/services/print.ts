@@ -27,6 +27,7 @@ type PrintOperation =
   | 'reconcile'
   | 'acceptLayout'
   | 'fixLayout'
+  | 'recheckLayout'
   | 'assignPrinter'
   | 'previewPrinter'
   | 'sendPrinter'
@@ -85,6 +86,7 @@ export async function callPrintDomain<T>(
         'submit',
         'reconcile',
         'prepare',
+        'recheckLayout',
         'refreshShipping',
         'createAdminOrder',
         'createAdminOrderV2',
