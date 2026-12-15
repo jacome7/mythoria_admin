@@ -123,3 +123,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 South Spirit defaults to pickup. Other local printers default to shipping. Pickup drafts omit the customer’s address, phone, email and tax details. Changing the delivery method or message requires a fresh preview. The Gmail adapter adds the configured sender’s signature at send time.
 
 Only an authenticated Admin can request urgent local dispatch during an active purchaser review. Require the current delivered proof, an inbox check, a fresh preview and a private reason of 10–500 characters. This exception bypasses only the wait for approval or expiry. Keep objections, delivery failures, payment, holds, cancellation, QA and supplier locks enforced. Never record purchaser consent or apply this exception to automatic dispatch or Lulu.
+
+### Print ticket status after dispatch
+
+WebApp calls the service-authenticated `POST /api/tickets/print-dispatched` with `ticketId` and `printRequestId` after confirming a local printer email or a production Lulu submission. Admin verifies the saved fulfillment and moves only a matching open print ticket to In Progress. Repeated callbacks leave the timestamp unchanged. Pending or uncertain attempts, rejected jobs and sandbox submissions do not advance the ticket. This update sends no customer notification. Deploy the Admin endpoint before the WebApp caller.

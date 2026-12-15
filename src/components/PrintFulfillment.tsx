@@ -1148,6 +1148,7 @@ function ProofLayout({
 }
 
 export function PrintFulfillment({
+  onDispatched,
   ticketId,
   ticketStatus,
   ticketCreatedAt,
@@ -1161,6 +1162,7 @@ export function PrintFulfillment({
   ticketUpdatedAt?: string;
   owner?: ReactNode;
   details?: ReactNode;
+  onDispatched?: () => void;
 }) {
   const [view, setView] = useState<PrintView | null>(null);
   const [message, setMessage] = useState('');
@@ -1189,6 +1191,9 @@ export function PrintFulfillment({
       try {
         const result = await command<PrintView>({ operation, ticketId, ...extra });
         setView(result);
+        if (result.status === 'manual_sent' || result.status === 'submitted') {
+          onDispatched?.();
+        }
         if (operation === 'cancelBeforeDispatch') setCancelExpandedFor(null);
         if (operation === 'retryPrinter') {
           setVerifiedNotSent(false);
@@ -1222,7 +1227,7 @@ export function PrintFulfillment({
         setActiveOperation('');
       }
     },
-    [ticketId],
+    [ticketId, onDispatched],
   );
   useEffect(() => {
     let current = true;

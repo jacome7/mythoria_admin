@@ -587,6 +587,7 @@ export default function TicketDetailPage() {
               key={ticketId}
               ticketId={ticketId}
               ticketStatus={ticket.status}
+              onDispatched={fetchTicket}
               ticketCreatedAt={ticket.createdAt}
               ticketUpdatedAt={ticket.updatedAt}
               owner={owner}

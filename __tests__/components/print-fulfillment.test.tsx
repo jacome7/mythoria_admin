@@ -499,7 +499,9 @@ describe('urgent printer release', () => {
     files: ['cover.pdf', 'interior.pdf'],
   };
 
+  const onDispatched = jest.fn();
   function setup(overrides: object = {}) {
+    onDispatched.mockClear();
     const order = { ...pendingOrder, ...overrides };
     fetchMock.mockImplementation(async (url, init) => {
       if (url === '/api/admin/partners') {
@@ -510,7 +512,9 @@ describe('urgent printer release', () => {
       if (operation === 'sendPrinter') return json({ ...order, status: 'manual_sent' });
       return json(order);
     });
-    render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+    render(
+      <PrintFulfillment ticketId={ticketId} ticketStatus="open" onDispatched={onDispatched} />,
+    );
   }
 
   it('requires a current email preview, an inbox check and a reason to release early', async () => {
@@ -544,6 +548,7 @@ describe('urgent printer release', () => {
     fireEvent.click(send);
 
     expect(await screen.findByText(/The proof was sent to the printer/)).toBeVisible();
+    expect(onDispatched).toHaveBeenCalledTimes(1);
     const sent = fetchMock.mock.calls
       .filter(([, init]) => init?.body)
       .map(([, init]) => JSON.parse(init.body))

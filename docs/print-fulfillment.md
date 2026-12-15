@@ -96,3 +96,7 @@ The customer pays Mythoria in credits at checkout. Mythoria pays Lulu for manufa
 4. A new unpaid job normally awaits Lulu Auto Pay. If payment fails, or the job still shows unpaid one day after creation, check that same job and the saved payment method in Lulu. An unpaid job with no creation time also surfaces for review. Recover existing jobs by their supplier references. Turning off automatic release stops new automatic reservations. Check already submitted jobs separately.
 
 Release sequence: deploy the compatible receipt and proof endpoints in Notification Engine, apply the WebApp-owned print review migration before starting either frontend against the new schema, release WebApp and Admin, and verify scheduler reconciliation. Activate the supplier payment method and Admin setting as separate operational steps. Use a synthetic paid order with mocked supplier and payment outcomes to check the release path before enabling production traffic.
+
+### Print ticket status after dispatch
+
+WebApp calls the service-authenticated `POST /api/tickets/print-dispatched` with `ticketId` and `printRequestId` after confirming a local printer email or a production Lulu submission. Admin verifies the saved fulfillment and moves only a matching open print ticket to In Progress. Repeated callbacks leave the timestamp unchanged. Pending or uncertain attempts, rejected jobs and sandbox submissions do not advance the ticket. This update sends no customer notification. Deploy the Admin endpoint before the WebApp caller.
