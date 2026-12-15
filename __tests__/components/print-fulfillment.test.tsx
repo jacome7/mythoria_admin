@@ -11,6 +11,7 @@ const manualOrder = {
   proofVersion: 3,
   copies: 1,
   binding: 'paperback',
+  review: { status: 'approved', deadline: null },
   proof: {
     qaPassed: true,
     pageCount: 36,
@@ -151,11 +152,7 @@ it('preserves the Faster delivery option and requires a Lulu GROUND quote before
     .mockResolvedValueOnce(json(fasterOrder));
   render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
 
-  expect(
-    await screen.findByText(
-      'Customer selected Faster delivery · Lulu GROUND · 9 credits per order',
-    ),
-  ).toBeInTheDocument();
+  expect(await screen.findByText(/Faster delivery · Lulu Ground/)).toBeInTheDocument();
   expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Select manual' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
@@ -298,42 +295,303 @@ it('preserves an existing Lulu pause when settings are loaded and saved', async 
   });
 });
 
-it('shows nonblocking proof warnings and requires an inbox check for manual dispatch', async () => {
-  fetchMock.mockResolvedValueOnce(json(manualOrder)).mockResolvedValueOnce(
-    json([
-      {
-        id: 'printer',
-        type: 'printer',
-        status: 'active',
-        email: 'printer@example.com',
-        name: 'Printer One',
-      },
-      {
-        id: 'hidden',
-        type: 'printer',
-        status: 'hidden',
-        email: 'hidden@example.com',
-        name: 'Hidden Printer',
-      },
-    ]),
-  );
+it.each([true, false])(
+  'allows pausing and blocks enabling when the partner backlog is unavailable (%s)',
+  async (automaticPartnerRelease) => {
+    fetchMock
+      .mockResolvedValueOnce(
+        json({
+          defaultProvider: 'none',
+          maxEurPerCopy: 0,
+          automaticPartnerRelease,
+          eligiblePartnerCount: null,
+        }),
+      )
+      .mockResolvedValueOnce(json({ automaticPartnerRelease: false, eligiblePartnerCount: null }));
+    render(<PrintSettings />);
+    await screen.findByDisplayValue('0');
+    expect(screen.getByText(/Backlog count unavailable. Refresh before enabling./)).toBeVisible();
+    const toggle = screen.getByRole('checkbox', {
+      name: /Automatically email assigned print partners/,
+    });
+    if (automaticPartnerRelease) {
+      expect(toggle).toBeEnabled();
+      fireEvent.click(toggle);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+      });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+        automaticPartnerRelease: false,
+      });
+    } else {
+      expect(toggle).toBeDisabled();
+    }
+  },
+);
+
+it('saves an active printer and requires a fresh preview and inbox check before sending', async () => {
+  const partner = { id: 'printer', name: 'South Spirit', email: 'printer@example.com' };
+  const reviewedOrder = {
+    ...manualOrder,
+    review: { status: 'approved', deadline: null },
+  };
+  const assignedOrder = { ...reviewedOrder, partner };
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === '/api/admin/partners') {
+      return json([
+        { ...partner, type: 'printer', status: 'active' },
+        {
+          id: 'hidden',
+          name: 'Hidden Printer',
+          type: 'printer',
+          status: 'hidden',
+          email: 'hidden@example.com',
+        },
+      ]);
+    }
+    const { operation } = JSON.parse(init.body);
+    if (operation === 'assignPrinter') return json(assignedOrder);
+    if (operation === 'previewPrinter') {
+      return json({
+        toEmail: partner.email,
+        subject: 'Print request',
+        bodyText: 'One paperback to Street in Lisbon',
+        previewId: 'secure-preview',
+        files: ['cover.pdf', 'interior.pdf'],
+      });
+    }
+    if (operation === 'sendPrinter') return json({ ...assignedOrder, status: 'manual_sent' });
+    return json(reviewedOrder);
+  });
   render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
 
   expect(await screen.findByText('An image is below 300 PPI.')).toBeInTheDocument();
-  expect(
-    screen.getByRole('heading', { name: 'Shipping address for this order' }),
-  ).toBeInTheDocument();
   expect(screen.getByText('Street')).toBeInTheDocument();
-  expect(await screen.findByRole('option', { name: 'Printer One' })).toBeInTheDocument();
+  expect(await screen.findByRole('option', { name: 'South Spirit' })).toBeInTheDocument();
   expect(screen.queryByRole('option', { name: 'Hidden Printer' })).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('combobox', { name: 'Printer' }), {
-    target: { value: 'printer' },
+    target: { value: partner.id },
   });
-  const send = screen.getByRole('button', { name: 'Send print request' });
-  expect(send).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Preview printer email' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save printer' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview printer email' }));
+  expect(await screen.findByText('One paperback to Street in Lisbon')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Send print request' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('I checked the inbox and reviewed proof version 3.'));
-  expect(send).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Send print request' })).toBeEnabled();
+
+  fireEvent.change(screen.getByLabelText('Additional message to printer'), {
+    target: { value: 'Handle with care.' },
+  });
+  expect(screen.queryByRole('button', { name: 'Send print request' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview printer email' }));
+  await screen.findByText('One paperback to Street in Lisbon');
+  fireEvent.click(screen.getByLabelText('I checked the inbox and reviewed proof version 3.'));
+  fireEvent.click(screen.getByRole('button', { name: 'Send print request' }));
+  expect(await screen.findByText(/The proof was sent to the printer/)).toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.filter(
+      ([, init]) => init?.body && JSON.parse(init.body).operation === 'sendPrinter',
+    ),
+  ).toHaveLength(1);
 });
+
+it('allows assigning a printer during active preparation without exposing release or proof edits', async () => {
+  const partner = { id: 'printer', name: 'South Spirit', email: 'printer@example.com' };
+  const preparing = { ...manualOrder, status: 'preparing' };
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === '/api/admin/partners') {
+      return json([{ ...partner, type: 'printer', status: 'active' }]);
+    }
+    const { operation } = JSON.parse(init.body);
+    return json(operation === 'assignPrinter' ? { ...preparing, partner } : preparing);
+  });
+
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="in_progress" />);
+  await screen.findByRole('option', { name: 'South Spirit' });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Printer' }), {
+    target: { value: partner.id },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save printer' }));
+  expect(await screen.findByText('Printer South Spirit')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/admin/print',
+    expect.objectContaining({
+      body: JSON.stringify({
+        operation: 'assignPrinter',
+        ticketId,
+        partnerId: partner.id,
+        proofVersion: 3,
+      }),
+    }),
+  );
+  expect(screen.queryByRole('button', { name: 'Preview printer email' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Send print request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Revise proof' })).not.toBeInTheDocument();
+});
+
+it('links the sparse page and sends an acceptance bound to the displayed proof', async () => {
+  const proofIdentity = 'e'.repeat(64);
+  const sparse = {
+    ...manualOrder,
+    provider: 'lulu',
+    status: 'manual_review',
+    proof: {
+      ...manualOrder.proof,
+      qaPassed: false,
+      issues: ['chapter_sparse_last_page'],
+      proofIdentity,
+      canAcceptLayout: true,
+      canFixLayout: true,
+      correction: { available: true, attempts: [], algorithm: 'spacing' },
+      findings: [
+        {
+          code: 'chapter_sparse_last_page',
+          severity: 'warning',
+          chapterNumber: 1,
+          nonEmptyLineCount: 2,
+          pageNumbers: [10],
+        },
+      ],
+    },
+  };
+  fetchMock.mockResolvedValueOnce(json(sparse)).mockResolvedValueOnce(
+    json({
+      ...sparse,
+      status: 'pending',
+      proof: {
+        ...sparse.proof,
+        layoutAccepted: { actor: 'admin@example.test', acceptedAt: '2026-12-15T10:00:00Z' },
+      },
+    }),
+  );
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  expect(
+    await screen.findByText('Chapter 1 ends with just two lines on page 10.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'View page 10' })).toHaveAttribute(
+    'href',
+    'https://print.example/interior#page=10',
+  );
+  expect(screen.getByRole('button', { name: 'Fix automatically' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Accept current layout' }));
+  expect(await screen.findByText('Layout accepted for proof version 3.')).toBeInTheDocument();
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    operation: 'acceptLayout',
+    ticketId,
+    proofVersion: 3,
+    proofIdentity,
+  });
+});
+
+it('links a critical cover finding to the cover and blocks both corrective actions', async () => {
+  fetchMock.mockResolvedValue(
+    json({
+      ...quotedOrder,
+      status: 'manual_review',
+      proof: {
+        ...quotedOrder.proof,
+        qaPassed: false,
+        proofIdentity: 'a'.repeat(64),
+        canFixLayout: true,
+        canAcceptLayout: true,
+        findings: [{ code: 'cover_geometry_invalid', severity: 'critical', pageNumbers: [1] }],
+      },
+    }),
+  );
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  expect(
+    await screen.findByText('The cover PDF has the wrong dimensions for this book.'),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'View cover' })).toHaveAttribute(
+    'href',
+    'https://print.example/cover',
+  );
+  expect(screen.queryByRole('link', { name: 'View page 1' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Fix automatically' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Accept current layout' })).not.toBeInTheDocument();
+});
+
+it.each(['lulu', 'manual'])(
+  'requires a timed purchaser review for paid %s release',
+  async (provider) => {
+    fetchMock.mockResolvedValue(
+      json({
+        ...quotedOrder,
+        provider,
+        adminOrder: false,
+        review: { status: 'staff_review', deadline: null },
+        proof: { ...quotedOrder.proof, sentAt: '2026-12-15T10:00:00Z' },
+      }),
+    );
+    render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+    expect(
+      await screen.findByText(
+        'Revise the proof to start a purchaser review period before release.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send print request' })).not.toBeInTheDocument();
+  },
+);
+
+it('opens cancellation at the end without submitting and collapses per ticket', async () => {
+  fetchMock.mockResolvedValue(json({ ...quotedOrder, canCancelBeforeDispatch: true }));
+  const { rerender } = render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  const disclosure = await screen.findByRole('button', { name: 'Cancel before printing' });
+  const visibleButtons = screen.getAllByRole('button');
+  expect(visibleButtons[visibleButtons.length - 1]).toBe(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(
+    screen.queryByRole('button', { name: 'Cancel order before printing' }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Cancel order before printing' })).toBeDisabled();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  rerender(
+    <PrintFulfillment ticketId="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" ticketStatus="open" />,
+  );
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(
+    screen.queryByRole('button', { name: 'Cancel order before printing' }),
+  ).not.toBeInTheDocument();
+});
+
+it.each([null, 'A purchaser objection is on hold.'])(
+  'only offers a square reissue for missing timed review when the order is editable (%s)',
+  async (holdReason) => {
+    const squareOrder = {
+      ...quotedOrder,
+      adminOrder: false,
+      holdReason,
+      binding: 'hardcover',
+      review: { status: 'staff_review', deadline: null },
+      proof: { ...quotedOrder.proof, sentAt: '2026-12-15T10:00:00Z' },
+      squareEdition: {
+        revision: ticketId,
+        manifest: { key: 'key', generation: '1', sha256: 'a'.repeat(64), bytes: 512 },
+      },
+    };
+    fetchMock.mockResolvedValue(json(squareOrder));
+    render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+    await screen.findByText('Staff review required', { exact: false });
+    if (holdReason) {
+      expect(screen.queryByRole('button', { name: 'Revise proof' })).not.toBeInTheDocument();
+    } else {
+      const revise = screen.getByRole('button', { name: 'Revise proof' });
+      await act(async () => {
+        fireEvent.click(revise);
+      });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+        operation: 'revise',
+        ticketId,
+        proofVersion: 3,
+      });
+    }
+  },
+);
 
 it('releases only the current square proof through Lulu after explicit review and quote confirmation', async () => {
   const squareOrder = {
@@ -457,7 +715,7 @@ it('shows UNPAID operational alert and supports canceling a cancelable Lulu job'
   expect(screen.getByRole('button', { name: 'Refresh order' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Cancel Lulu job' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Prepare proof and quote' })).not.toBeInTheDocument();
-  const history = screen.getByText('Print state and history').closest('details');
+  const history = screen.getByText('Details').closest('details');
   expect(history).toHaveTextContent('Support ticket statusopen');
   expect(history).toHaveTextContent('Mythoria fulfillment statussubmitted');
   expect(history).toHaveTextContent('Lulu job statusCANCELED');
@@ -484,7 +742,7 @@ it('allows multi-copy adminOrder Lulu submission without an emailed customer pro
   render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
   const submit = await screen.findByRole('button', { name: 'Submit to Lulu' });
   expect(submit).toBeDisabled();
-  expect(screen.getByText(/Admin print order · 3 copies/i)).toBeInTheDocument();
+  expect(screen.getByText(/Printer Lulu · Admin print order/i)).toBeInTheDocument();
   fireEvent.click(screen.getByLabelText('I reviewed admin proof version 3.'));
   fireEvent.change(screen.getByLabelText('Confirm total EUR'), { target: { value: '60' } });
   expect(submit).toBeEnabled();
@@ -563,7 +821,7 @@ it('shows persisted Lulu shipment tracking on a resolved support ticket', async 
     'https://carrier.example/second',
   ]);
   expect(screen.getByRole('button', { name: 'Refresh order' })).toBeEnabled();
-  const history = screen.getByText('Print state and history').closest('details');
+  const history = screen.getByText('Details').closest('details');
   expect(history).toHaveTextContent('Lulu job created');
   expect(history).toHaveTextContent('Lulu line 1 changed to SHIPPED');
   expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();

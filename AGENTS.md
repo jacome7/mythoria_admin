@@ -47,7 +47,7 @@ Use this playbook whenever you script or automate changes in the repo.
 
 ## Print fulfillment (2026-11-24)
 
-WebApp owns paid orders, proof versions, provider settings and supplier authorization. The initial provider is None / manual. Admin links checkout tickets to print requests, verifies the operator reviewed the current proof and inbox, and forwards the reserved file identities to Notification Engine for manual dispatch. See [print fulfillment operations](docs/print-fulfillment.md) for the OIDC contract, legacy ticket flow and rollout prerequisites.
+WebApp owns paid orders, proof versions, provider settings and supplier authorization. The initial provider is None / manual. Admin links checkout tickets to print requests and forwards authenticated proof and printer commands to WebApp. WebApp owns the exact email preview, supplier reservation and delivery. The service API checks that a ticket is active and linked before automatic partner dispatch. See [print fulfillment operations](docs/print-fulfillment.md) for the OIDC contract, legacy ticket flow and rollout prerequisites.
 
 Phase 2 uses the original ticket for legacy upgrades. Reuse WebApp’s order intent when retrying a staff shipment. The staff destination address book belongs to Admin’s backoffice database. Its schema, owner-scoped API and release command are documented in [print fulfillment operations](docs/print-fulfillment.md#saved-staff-destinations).
 
@@ -100,7 +100,7 @@ See [../docs/SURVEYS.md](../docs/SURVEYS.md) and [docs/survey-analytics.md](docs
 
 Story Whisperer support operations resolve an interview to the owner's shared voice account through the WebApp. See [staff operations](docs/how-to/biographer-operations.md).
 
-Premium story retries resume the original SGW run. Open published premium editions through the Admin reader. Eligible paid Lulu orders can use automatic release after approval or expiry. Staff proofs and manual dispatch require the release action on their ticket. See [print fulfillment operations](docs/print-fulfillment.md).
+Premium story retries resume the original SGW run. Open published premium editions through the Admin reader. Eligible paid Lulu and assigned partner orders can use automatic release after approval or expiry. Partner automation defaults off and requires proof-inbox verification before activation. Staff shipments require explicit release on their ticket. See [print fulfillment operations](docs/print-fulfillment.md).
 
 ## Direct payments
 

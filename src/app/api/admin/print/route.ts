@@ -9,6 +9,8 @@ import { callPrintDomain, PrintDomainError } from '@/services/print';
 type PrintSettings = {
   proofReviewHours?: number;
   automaticLuluRelease?: boolean;
+  automaticPartnerRelease?: boolean;
+  eligiblePartnerCount?: number | null;
   defaultProvider: string;
   maxEurPerCopy: number;
   hardcoverCredits: number | null;
@@ -18,12 +20,21 @@ function auditSettings(settings: PrintSettings) {
   return {
     proofReviewHours: settings.proofReviewHours ?? 24,
     automaticLuluRelease: settings.automaticLuluRelease ?? false,
+    automaticPartnerRelease: settings.automaticPartnerRelease ?? false,
+    eligiblePartnerCount: settings.eligiblePartnerCount ?? null,
     defaultProvider: settings.defaultProvider,
     maxEurPerCopy: settings.maxEurPerCopy,
     hardcoverCredits: settings.hardcoverCredits,
     savedHardcoverCredits: settings.savedHardcoverCredits ?? null,
   };
 }
+
+const printerMessageSchema = {
+  ticketId: z.uuid(),
+  proofVersion: z.number().int().positive(),
+  subject: z.string().trim().min(1).max(200),
+  bodyText: z.string().trim().max(5000),
+};
 
 const requestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('getConfig') }),
@@ -36,13 +47,53 @@ const requestSchema = z.discriminatedUnion('operation', [
     operation: z.literal('setConfig'),
     proofReviewHours: z.number().int().min(1).max(168).optional(),
     automaticLuluRelease: z.boolean().optional(),
+    automaticPartnerRelease: z.boolean().optional(),
+    inboxVerified: z.literal(true).optional(),
     defaultProvider: z.enum(['none', 'lulu']),
     maxEurPerCopy: z.number().min(0).max(99999999.99).finite(),
     hardcoverCredits: z.number().int().positive().max(1000000).nullable().optional(),
   }),
-  ...(['get', 'clear', 'revise', 'reconcile'] as const).map((operation) =>
+  ...(['get', 'clear', 'reconcile'] as const).map((operation) =>
     z.object({ operation: z.literal(operation), ticketId: z.string().uuid() }),
   ),
+  z.object({
+    operation: z.literal('revise'),
+    ticketId: z.uuid(),
+    proofVersion: z.number().int().positive(),
+  }),
+  ...(['acceptLayout', 'fixLayout'] as const).map((operation) =>
+    z.object({
+      operation: z.literal(operation),
+      ticketId: z.uuid(),
+      proofVersion: z.number().int().positive(),
+      proofIdentity: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
+  ),
+  z.object({
+    operation: z.literal('assignPrinter'),
+    ticketId: z.uuid(),
+    proofVersion: z.number().int().positive(),
+    partnerId: z.uuid(),
+  }),
+  z.object({ operation: z.literal('previewPrinter'), ...printerMessageSchema }),
+  z.object({
+    operation: z.literal('sendPrinter'),
+    ...printerMessageSchema,
+    previewId: z.string().regex(/^[a-f0-9]{64}$/),
+    checkedInbox: z.literal(true),
+  }),
+  z.object({
+    operation: z.literal('verifyPrinter'),
+    ticketId: z.uuid(),
+    reservationId: z.uuid(),
+  }),
+  z.object({
+    operation: z.literal('retryPrinter'),
+    ticketId: z.uuid(),
+    reservationId: z.uuid(),
+    reason: z.string().trim().min(1).max(500),
+    verifiedNotSent: z.literal(true),
+  }),
   z.object({
     operation: z.literal('prepare'),
     ticketId: z.string().uuid(),
@@ -117,6 +168,36 @@ const requestSchema = z.discriminatedUnion('operation', [
   }),
 ]);
 
+function commandAuditMetadata(command: z.infer<typeof requestSchema>) {
+  switch (command.operation) {
+    case 'correctSquareEdition':
+      return {
+        previousRevision: command.expectedRevision,
+        correctedRevision: command.correctedRevision,
+        reason: command.reason,
+      };
+    case 'cancel':
+    case 'cancelBeforeDispatch':
+      return { reason: command.reason };
+    case 'retryPrinter':
+      return { reservationId: command.reservationId, reason: command.reason };
+    case 'verifyPrinter':
+      return { reservationId: command.reservationId };
+    case 'acceptLayout':
+    case 'fixLayout':
+      return { proofVersion: command.proofVersion, proofIdentity: command.proofIdentity };
+    case 'assignPrinter':
+      return { proofVersion: command.proofVersion, partnerId: command.partnerId };
+    case 'revise':
+    case 'sendPrinter':
+      return { proofVersion: command.proofVersion };
+    case 'selectShipping':
+      return { shippingLevel: command.shippingLevel, proofVersion: command.proofVersion };
+    default:
+      return undefined;
+  }
+}
+
 export async function POST(request: Request) {
   const actor = await authenticateAdmin();
   if ('error' in actor) return actor.error;
@@ -139,6 +220,10 @@ export async function POST(request: Request) {
         ...(command.automaticLuluRelease !== undefined && {
           automaticLuluRelease: command.automaticLuluRelease,
         }),
+        ...(command.automaticPartnerRelease !== undefined && {
+          automaticPartnerRelease: command.automaticPartnerRelease,
+        }),
+        ...(command.inboxVerified && { inboxVerified: command.inboxVerified }),
         ...(command.hardcoverCredits !== undefined
           ? { hardcoverCredits: command.hardcoverCredits }
           : {}),
@@ -150,9 +235,13 @@ export async function POST(request: Request) {
         return Response.json({ error: 'Linked print request not found' }, { status: 404 });
       }
       if (
-        !['get', 'reconcile', 'resolveProofIssue', 'cancelBeforeDispatch'].includes(
-          command.operation,
-        ) &&
+        ![
+          'get',
+          'reconcile',
+          'verifyPrinter',
+          'resolveProofIssue',
+          'cancelBeforeDispatch',
+        ].includes(command.operation) &&
         ['closed', 'resolved'].includes(ticket.status)
       ) {
         return Response.json({ error: 'Ticket is closed or resolved' }, { status: 409 });
@@ -160,30 +249,13 @@ export async function POST(request: Request) {
       input = { ...command, printRequestId: metadata.printRequestId };
       delete input.operation;
     }
-    if (!['get', 'getConfig'].includes(command.operation)) {
+    if (!['get', 'getConfig', 'previewPrinter'].includes(command.operation)) {
       await logAdminAudit({
         actorEmail: actor.email,
         action: `print.${command.operation}`,
         entityType: 'print',
         entityId: 'ticketId' in command ? command.ticketId : undefined,
-        ...(command.operation === 'correctSquareEdition'
-          ? {
-              metadata: {
-                previousRevision: command.expectedRevision,
-                correctedRevision: command.correctedRevision,
-                reason: command.reason,
-              },
-            }
-          : command.operation === 'cancel' || command.operation === 'cancelBeforeDispatch'
-            ? { metadata: { reason: command.reason } }
-            : command.operation === 'selectShipping'
-              ? {
-                  metadata: {
-                    shippingLevel: command.shippingLevel,
-                    proofVersion: command.proofVersion,
-                  },
-                }
-              : {}),
+        metadata: commandAuditMetadata(command),
       });
     }
     const data = await callPrintDomain(command.operation, input, actor.email);

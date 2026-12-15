@@ -149,7 +149,9 @@ export function classifyPrintOrder(input: PrintOrderStateInput): PrintOrderActio
       stage: 'review',
       group: input.automaticReleaseScheduled ? 'automatic' : 'ready',
       label: input.automaticReleaseScheduled
-        ? 'Queued for automatic Lulu submission'
+        ? input.provider === 'manual'
+          ? 'Queued to email the printer'
+          : 'Queued for automatic Lulu submission'
         : 'Review complete. Ready for staff release',
     };
   if (!staffOrder && input.automaticReleaseScheduled)

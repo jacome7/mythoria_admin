@@ -568,19 +568,20 @@ export default function TicketDetailPage() {
   };
 
   const renderPrintRequestMetadata = (metadata: TicketMetadata) => {
+    const owner = ticket && (
+      <PrintTicketOwner
+        ticketId={ticketId}
+        owner={metadata.printOwner}
+        email={session?.user?.email}
+        active={ticket.status === 'open' || ticket.status === 'in_progress'}
+        reload={fetchTicket}
+      />
+    );
     return (
       <div className="card bg-base-100 shadow-sm">
         <div className="card-body">
           <h3 className="card-title text-lg">Print Request Details</h3>
-          {ticket && (
-            <PrintTicketOwner
-              ticketId={ticketId}
-              owner={metadata.printOwner}
-              email={session?.user?.email}
-              active={ticket.status === 'open' || ticket.status === 'in_progress'}
-              reload={fetchTicket}
-            />
-          )}
+          {!metadata.printRequestId && owner}
           {ticket && metadata.printRequestId && (
             <PrintFulfillment
               key={ticketId}
@@ -588,6 +589,21 @@ export default function TicketDetailPage() {
               ticketStatus={ticket.status}
               ticketCreatedAt={ticket.createdAt}
               ticketUpdatedAt={ticket.updatedAt}
+              owner={owner}
+              details={
+                <div className="flex flex-wrap gap-3">
+                  {metadata.enrichedStory && (
+                    <Link href={`/stories/${metadata.enrichedStory.storyId}`} className="link">
+                      Open story
+                    </Link>
+                  )}
+                  {metadata.enrichedUser && (
+                    <Link href={`/users/${metadata.enrichedUser.userId}`} className="link">
+                      Open purchaser’s account
+                    </Link>
+                  )}
+                </div>
+              }
             />
           )}
           {!metadata.printRequestId && metadata.legacyPrintDispatch && (
@@ -604,15 +620,6 @@ export default function TicketDetailPage() {
             metadata.storyId &&
             (ticket?.status === 'open' || ticket?.status === 'in_progress') && (
               <div className="space-y-3">
-                <Link
-                  href={{
-                    pathname: `/stories/${metadata.storyId}`,
-                    query: { legacyPrintTicket: ticketId },
-                  }}
-                  className="btn btn-sm btn-outline self-start"
-                >
-                  Open story and print PDFs
-                </Link>
                 <AdminPrintOrderEntry
                   storyId={metadata.storyId}
                   defaultBookFormat={
@@ -642,155 +649,157 @@ export default function TicketDetailPage() {
                 />
               </div>
             )}
-          <div className="space-y-4">
-            {/* User Information */}
-            <div>
-              <h4 className="font-semibold text-base mb-2">User</h4>
-              {metadata.enrichedUser ? (
-                <div className="space-y-1 pl-2">
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">User ID:</span>
-                    <span className="font-mono text-sm text-base-content/80">
-                      {metadata.enrichedUser.userId}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">Email:</span>
-                    <Link
-                      href={`/users/${metadata.enrichedUser.userId}`}
-                      className="text-primary hover:text-primary-focus underline"
-                    >
-                      {metadata.enrichedUser.email}
-                    </Link>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">Name:</span>
-                    <span className="text-base-content/80">
-                      {metadata.enrichedUser.displayName}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="pl-2 space-y-1">
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">User ID:</span>
-                    <span className="font-mono text-sm text-base-content/80">
-                      {metadata.storyId || 'N/A'}
-                    </span>
-                  </div>
-                  <span className="text-error text-sm">User information not found</span>
-                </div>
-              )}
-            </div>
-
-            {/* Story Information */}
-            <div>
-              <h4 className="font-semibold text-base mb-2">Story</h4>
-              {metadata.enrichedStory ? (
-                <div className="space-y-1 pl-2">
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">Story ID:</span>
-                    <span className="font-mono text-sm text-base-content/80">
-                      {metadata.enrichedStory.storyId}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">Title:</span>
-                    <Link
-                      href={`/stories/${metadata.enrichedStory.storyId}`}
-                      className="link link-primary font-medium"
-                    >
-                      {metadata.enrichedStory.title}
-                    </Link>
-                  </div>
-                </div>
-              ) : (
-                <div className="pl-2 space-y-1">
-                  <div className="flex flex-col">
-                    <span className="text-sm text-base-content/60">Story ID:</span>
-                    <span className="font-mono text-sm text-base-content/80">
-                      {metadata.storyId || 'N/A'}
-                    </span>
-                  </div>
-                  <span className="text-error text-sm">Story not found</span>
-                </div>
-              )}
-            </div>
-
-            {/* Shipping Address */}
-            {!metadata.printRequestId && (
+          {!metadata.printRequestId && (
+            <div className="space-y-4">
+              {/* User Information */}
               <div>
-                <h4 className="font-semibold text-base mb-2">Shipping Address</h4>
-                {metadata.enrichedAddress ? (
+                <h4 className="font-semibold text-base mb-2">User</h4>
+                {metadata.enrichedUser ? (
                   <div className="space-y-1 pl-2">
                     <div className="flex flex-col">
-                      <span className="text-sm text-base-content/60">Address ID:</span>
+                      <span className="text-sm text-base-content/60">User ID:</span>
                       <span className="font-mono text-sm text-base-content/80">
-                        {metadata.enrichedAddress.addressId}
+                        {metadata.enrichedUser.userId}
                       </span>
                     </div>
-                    <div className="flex flex-col mt-2">
-                      <span className="text-sm text-base-content/60 mb-1">Full Address:</span>
-                      <div className="bg-base-200 p-3 rounded text-base-content/90 text-sm">
-                        <div>{metadata.enrichedAddress.line1}</div>
-                        {metadata.enrichedAddress.line2 && (
-                          <div>{metadata.enrichedAddress.line2}</div>
-                        )}
-                        <div>
-                          {metadata.enrichedAddress.city}
-                          {metadata.enrichedAddress.stateRegion &&
-                            `, ${metadata.enrichedAddress.stateRegion}`}
-                        </div>
-                        {metadata.enrichedAddress.postalCode && (
-                          <div>{metadata.enrichedAddress.postalCode}</div>
-                        )}
-                        <div>{metadata.enrichedAddress.country}</div>
-                        {metadata.enrichedAddress.phone && (
-                          <div className="mt-2 pt-2 border-t border-base-300">
-                            Phone: {metadata.enrichedAddress.phone}
-                          </div>
-                        )}
-                      </div>
+                    <div className="flex flex-col">
+                      <span className="text-sm text-base-content/60">Email:</span>
+                      <Link
+                        href={`/users/${metadata.enrichedUser.userId}`}
+                        className="text-primary hover:text-primary-focus underline"
+                      >
+                        {metadata.enrichedUser.email}
+                      </Link>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-sm text-base-content/60">Name:</span>
+                      <span className="text-base-content/80">
+                        {metadata.enrichedUser.displayName}
+                      </span>
                     </div>
                   </div>
                 ) : (
                   <div className="pl-2 space-y-1">
                     <div className="flex flex-col">
-                      <span className="text-sm text-base-content/60">Address ID:</span>
+                      <span className="text-sm text-base-content/60">User ID:</span>
                       <span className="font-mono text-sm text-base-content/80">
-                        {(metadata.shippingAddress?.addressId as string | undefined) || 'N/A'}
+                        {metadata.storyId || 'N/A'}
                       </span>
                     </div>
-                    <span className="text-error text-sm">Address not found</span>
+                    <span className="text-error text-sm">User information not found</span>
                   </div>
                 )}
               </div>
-            )}
 
-            {/* Print Format */}
-            {metadata.printFormat && (
+              {/* Story Information */}
               <div>
-                <h4 className="font-semibold text-base mb-2">Print Format</h4>
-                <div className="pl-2">
-                  <span className="badge badge-primary badge-lg capitalize">
-                    {metadata.printFormat}
-                  </span>
-                </div>
+                <h4 className="font-semibold text-base mb-2">Story</h4>
+                {metadata.enrichedStory ? (
+                  <div className="space-y-1 pl-2">
+                    <div className="flex flex-col">
+                      <span className="text-sm text-base-content/60">Story ID:</span>
+                      <span className="font-mono text-sm text-base-content/80">
+                        {metadata.enrichedStory.storyId}
+                      </span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-sm text-base-content/60">Title:</span>
+                      <Link
+                        href={`/stories/${metadata.enrichedStory.storyId}`}
+                        className="link link-primary font-medium"
+                      >
+                        {metadata.enrichedStory.title}
+                      </Link>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pl-2 space-y-1">
+                    <div className="flex flex-col">
+                      <span className="text-sm text-base-content/60">Story ID:</span>
+                      <span className="font-mono text-sm text-base-content/80">
+                        {metadata.storyId || 'N/A'}
+                      </span>
+                    </div>
+                    <span className="text-error text-sm">Story not found</span>
+                  </div>
+                )}
               </div>
-            )}
 
-            {/* Number of Copies */}
-            {metadata.numberOfCopies && (
-              <div>
-                <h4 className="font-semibold text-base mb-2">Number of Copies</h4>
-                <div className="pl-2">
-                  <span className="badge badge-secondary badge-lg">
-                    {metadata.numberOfCopies} {metadata.numberOfCopies === 1 ? 'copy' : 'copies'}
-                  </span>
+              {/* Shipping Address */}
+              {!metadata.printRequestId && (
+                <div>
+                  <h4 className="font-semibold text-base mb-2">Shipping Address</h4>
+                  {metadata.enrichedAddress ? (
+                    <div className="space-y-1 pl-2">
+                      <div className="flex flex-col">
+                        <span className="text-sm text-base-content/60">Address ID:</span>
+                        <span className="font-mono text-sm text-base-content/80">
+                          {metadata.enrichedAddress.addressId}
+                        </span>
+                      </div>
+                      <div className="flex flex-col mt-2">
+                        <span className="text-sm text-base-content/60 mb-1">Full Address:</span>
+                        <div className="bg-base-200 p-3 rounded text-base-content/90 text-sm">
+                          <div>{metadata.enrichedAddress.line1}</div>
+                          {metadata.enrichedAddress.line2 && (
+                            <div>{metadata.enrichedAddress.line2}</div>
+                          )}
+                          <div>
+                            {metadata.enrichedAddress.city}
+                            {metadata.enrichedAddress.stateRegion &&
+                              `, ${metadata.enrichedAddress.stateRegion}`}
+                          </div>
+                          {metadata.enrichedAddress.postalCode && (
+                            <div>{metadata.enrichedAddress.postalCode}</div>
+                          )}
+                          <div>{metadata.enrichedAddress.country}</div>
+                          {metadata.enrichedAddress.phone && (
+                            <div className="mt-2 pt-2 border-t border-base-300">
+                              Phone: {metadata.enrichedAddress.phone}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pl-2 space-y-1">
+                      <div className="flex flex-col">
+                        <span className="text-sm text-base-content/60">Address ID:</span>
+                        <span className="font-mono text-sm text-base-content/80">
+                          {(metadata.shippingAddress?.addressId as string | undefined) || 'N/A'}
+                        </span>
+                      </div>
+                      <span className="text-error text-sm">Address not found</span>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+
+              {/* Print Format */}
+              {metadata.printFormat && (
+                <div>
+                  <h4 className="font-semibold text-base mb-2">Print Format</h4>
+                  <div className="pl-2">
+                    <span className="badge badge-primary badge-lg capitalize">
+                      {metadata.printFormat}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Number of Copies */}
+              {metadata.numberOfCopies && (
+                <div>
+                  <h4 className="font-semibold text-base mb-2">Number of Copies</h4>
+                  <div className="pl-2">
+                    <span className="badge badge-secondary badge-lg">
+                      {metadata.numberOfCopies} {metadata.numberOfCopies === 1 ? 'copy' : 'copies'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );

@@ -1,148 +1,114 @@
 /** @jest-environment node */
-import { POST } from '@/app/api/admin/print/manual/route';
+import { POST as retiredManualDispatch } from '@/app/api/admin/print/manual/route';
+import { POST } from '@/app/api/admin/print/route';
 import { authenticateAdmin } from '@/lib/api-helpers';
+import { logAdminAudit } from '@/lib/audit';
 import { TicketService } from '@/lib/ticketing/service';
 import { callPrintDomain } from '@/services/print';
 
 jest.mock('@/lib/api-helpers', () => ({ authenticateAdmin: jest.fn() }));
 jest.mock('@/lib/audit', () => ({ logAdminAudit: jest.fn() }));
 jest.mock('@/lib/ticketing/service', () => ({ TicketService: { getTicketById: jest.fn() } }));
-jest.mock('@/services/print', () => ({
-  callPrintDomain: jest.fn(),
-  PrintDomainError: class PrintDomainError extends Error {
-    constructor(
-      public status: number,
-      message: string,
-    ) {
-      super(message);
-    }
-  },
-}));
-jest.mock('@/db', () => ({
-  getMythoriaDb: () => ({
-    select: () => ({
-      from: () => ({
-        where: () => ({ limit: () => mockFindPartner() }),
-      }),
-    }),
-  }),
-}));
+jest.mock('@/services/print', () => ({ callPrintDomain: jest.fn() }));
 
 const ticketId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const printRequestId = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
 const partnerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const previewId = 'd'.repeat(64);
 const reservationId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-const proofFiles = {
-  interior: { generation: '1638000000000456', sha256: 'a'.repeat(64) },
-  cover: { generation: '1638000000000123', sha256: 'b'.repeat(64) },
-};
-const reservation = {
-  reservationId,
-  coverUri: 'gs://bucket/cover',
-  interiorUri: 'gs://bucket/interior',
-  proofFiles,
-  downloadLinks: {
-    interior: 'https://storage.example.org/interior',
-    cover: 'https://storage.example.org/cover',
-  },
-};
-const mockFindPartner = jest.fn();
-const request = (overrides?: Record<string, unknown>) =>
-  new Request('http://localhost/api/admin/print/manual', {
+const request = (operation: string, input: object = {}) =>
+  new Request('http://localhost/api/admin/print', {
     method: 'POST',
-    body: JSON.stringify({
-      ticketId,
-      partnerId,
-      proofVersion: 3,
-      checkedInbox: true,
-      subject: 'Print',
-      bodyText: 'Please print',
-      ...overrides,
-    }),
+    body: JSON.stringify({ ticketId, operation, ...input }),
   });
-
-beforeEach(() => {
-  jest.clearAllMocks();
-  mockFindPartner.mockResolvedValue([
-    { type: 'printer', status: 'active', email: 'printer@example.com' },
-  ]);
-  process.env.NOTIFICATION_ENGINE_URL = 'https://notification.example.com';
-  process.env.NOTIFICATION_ENGINE_API_KEY = 'test-key';
-  jest.mocked(authenticateAdmin).mockResolvedValue({ email: 'admin@mythoria.pt' });
+const draft = { proofVersion: 3, subject: 'Print', bodyText: '' };
+const setTicket = (status: string) =>
   jest.mocked(TicketService.getTicketById).mockResolvedValue({
     id: ticketId,
     category: 'print_request',
-    status: 'open',
+    status,
     metadata: { printRequestId },
   } as never);
-  jest
-    .mocked(callPrintDomain)
-    .mockReset()
-    .mockImplementation(async (operation) => {
-      if (operation === 'reserveManual') return reservation;
-      return { status: 'manual_uncertain' };
-    });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.mocked(authenticateAdmin).mockResolvedValue({ email: 'admin@mythoria.pt' });
+  setTicket('open');
+  jest.mocked(callPrintDomain).mockResolvedValue({ status: 'manual_uncertain' });
 });
 
-it('locks a dispatch and marks a timeout uncertain without resending', async () => {
-  const fetchMock = jest.spyOn(global, 'fetch').mockRejectedValueOnce(new Error('timeout'));
-  const response = await POST(request());
-  expect(response.status).toBe(200);
-  expect((await response.json()).outcome).toBe('uncertain');
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+it.each([
+  ['acceptLayout', { proofVersion: 3, proofIdentity: 'a'.repeat(64) }],
+  ['fixLayout', { proofVersion: 3, proofIdentity: 'a'.repeat(64) }],
+  ['assignPrinter', { proofVersion: 3, partnerId }],
+  ['verifyPrinter', { reservationId }],
+  ['retryPrinter', { reservationId, verifiedNotSent: true, reason: 'Confirmed with the printer.' }],
+])('forwards %s to the linked order and audits the actor', async (operation, input) => {
+  expect((await POST(request(operation, { ...input, printRequestId: 'forged' }))).status).toBe(200);
   expect(callPrintDomain).toHaveBeenCalledWith(
-    'reserveManual',
-    { ticketId, printRequestId, partnerId, proofVersion: 3, checkedInbox: true },
+    operation,
+    { ...input, ticketId, printRequestId },
     'admin@mythoria.pt',
   );
-  expect(callPrintDomain).toHaveBeenLastCalledWith(
-    'finalizeManual',
-    { ticketId, printRequestId, reservationId, outcome: 'uncertain' },
-    'admin@mythoria.pt',
+  expect(logAdminAudit).toHaveBeenCalledWith(
+    expect.objectContaining({ action: `print.${operation}`, actorEmail: 'admin@mythoria.pt' }),
   );
-  fetchMock.mockRestore();
 });
 
-it('records sent only when the delivery ledger confirms it', async () => {
-  const fetchMock = jest
-    .spyOn(global, 'fetch')
-    .mockResolvedValueOnce(Response.json({ data: { deliveryStatus: 'sent' } }));
-  const response = await POST(request());
-  expect((await response.json()).outcome).toBe('sent');
-  const sent = fetchMock.mock.calls[0][1];
-  expect(sent?.headers).toMatchObject({ 'Idempotency-Key': `manual-print:${reservationId}` });
-  expect(JSON.parse(String(sent?.body))).toMatchObject({
-    toEmail: 'printer@example.com',
-    proofFiles,
-    downloadLinks: reservation.downloadLinks,
-  });
+it('previews without a send, then only accepts a pinned preview with the inbox confirmation', async () => {
+  const preview = {
+    ...draft,
+    toEmail: 'printer@example.test',
+    previewId,
+    files: ['cover.pdf', 'interior.pdf'],
+  };
+  jest.mocked(callPrintDomain).mockResolvedValueOnce(preview);
+  const response = await POST(request('previewPrinter', draft));
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(await response.json()).toEqual({ data: preview });
+  expect(logAdminAudit).not.toHaveBeenCalled();
+  expect((await POST(request('sendPrinter', { ...draft, checkedInbox: true }))).status).toBe(400);
+  expect(
+    (await POST(request('sendPrinter', { ...draft, previewId, checkedInbox: false }))).status,
+  ).toBe(400);
+  expect(callPrintDomain).toHaveBeenCalledTimes(1);
+
+  const delivery = await POST(request('sendPrinter', { ...draft, previewId, checkedInbox: true }));
+  expect(await delivery.json()).toEqual({ data: { status: 'manual_uncertain' } });
   expect(callPrintDomain).toHaveBeenLastCalledWith(
-    'finalizeManual',
-    expect.objectContaining({ outcome: 'sent' }),
+    'sendPrinter',
+    { ...draft, ticketId, printRequestId, previewId, checkedInbox: true },
     'admin@mythoria.pt',
   );
-  fetchMock.mockRestore();
 });
 
-it('requires an explicit review of a specific proof version and an active printer', async () => {
-  expect((await POST(request({ checkedInbox: false }))).status).toBe(400);
-  expect((await POST(request({ proofVersion: 0 }))).status).toBe(400);
-  mockFindPartner.mockResolvedValueOnce([
-    { type: 'printer', status: 'hidden', email: 'printer@example.com' },
-  ]);
-  expect((await POST(request())).status).toBe(400);
+it('only lets closed orders verify an existing delivery', async () => {
+  setTicket('closed');
+  expect(
+    (await POST(request('sendPrinter', { ...draft, previewId, checkedInbox: true }))).status,
+  ).toBe(409);
+  expect(
+    (
+      await POST(
+        request('retryPrinter', { reservationId, verifiedNotSent: true, reason: 'Verified.' }),
+      )
+    ).status,
+  ).toBe(409);
+  expect((await POST(request('verifyPrinter', { reservationId }))).status).toBe(200);
+  expect(callPrintDomain).toHaveBeenCalledTimes(1);
+});
+
+it('revises only the proof version displayed on the ticket', async () => {
+  expect((await POST(request('revise'))).status).toBe(400);
+  expect((await POST(request('revise', { proofVersion: 3 }))).status).toBe(200);
+  expect(callPrintDomain).toHaveBeenCalledWith(
+    'revise',
+    { ticketId, printRequestId, proofVersion: 3 },
+    'admin@mythoria.pt',
+  );
+});
+
+it('retires the direct paid email route so cached clients must reload', async () => {
+  expect((await retiredManualDispatch(request('sendPrinter'))).status).toBe(410);
   expect(callPrintDomain).not.toHaveBeenCalled();
-});
-
-it('does not dispatch when the proof reservation lacks immutable file identity', async () => {
-  jest.mocked(callPrintDomain).mockResolvedValueOnce({ ...reservation, proofFiles: undefined });
-  const fetchMock = jest.spyOn(global, 'fetch');
-  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    expect((await POST(request())).status).toBe(500);
-    expect(fetchMock).not.toHaveBeenCalled();
-  } finally {
-    fetchMock.mockRestore();
-    log.mockRestore();
-  }
 });

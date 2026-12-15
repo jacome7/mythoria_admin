@@ -134,23 +134,9 @@ describe('StoryDetailPage', () => {
     );
   });
 
-  it('includes the legacy ticket from the story link when sending print', async () => {
+  it('returns an older story link to the original print ticket for upgrade', () => {
     const previousUrl = window.location.href;
-    const previousFetch = globalThis.fetch;
     const legacyTicketId = 'c0dedede-dede-4ede-8ede-dededededede';
-    const fetchMock = jest
-      .fn()
-      .mockResolvedValueOnce({
-        json: async () => ({ data: [{ id: 'printer', name: 'Printer', type: 'printer' }] }),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        json: async () => ({
-          error: 'Compare paid print orders on the original ticket.',
-          code: 'print_legacy_compare',
-        }),
-      });
-    globalThis.fetch = fetchMock;
     window.history.replaceState(null, '', `?legacyPrintTicket=${legacyTicketId}`);
     mockUseStoryDetail.mockReturnValue({
       story: {
@@ -165,24 +151,14 @@ describe('StoryDetailPage', () => {
     try {
       render(<StoryDetailPage />);
       expect(screen.queryByText('Order a printed copy')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Send to manual printer' }));
-      await screen.findByRole('option', { name: 'Printer' });
-      fireEvent.click(screen.getByRole('button', { name: 'Send Email' }));
       expect(
-        await screen.findByText('Compare paid print orders on the original ticket.'),
-      ).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: 'Open original ticket' })).toHaveAttribute(
+        screen.queryByRole('button', { name: 'Send to manual printer' }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Open print ticket' })).toHaveAttribute(
         'href',
         `/tickets/${legacyTicketId}`,
       );
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        `/api/admin/stories/${story.storyId}/request-print`,
-        expect.objectContaining({
-          body: expect.stringContaining(`"legacyTicketId":"${legacyTicketId}"`),
-        }),
-      );
     } finally {
-      globalThis.fetch = previousFetch;
       window.history.replaceState(null, '', previousUrl);
     }
   });

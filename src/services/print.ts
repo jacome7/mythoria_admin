@@ -25,10 +25,15 @@ type PrintOperation =
   | 'refreshShipping'
   | 'submit'
   | 'reconcile'
+  | 'acceptLayout'
+  | 'fixLayout'
+  | 'assignPrinter'
+  | 'previewPrinter'
+  | 'sendPrinter'
+  | 'verifyPrinter'
+  | 'retryPrinter'
   | 'cancel'
   | 'cancelBeforeDispatch'
-  | 'reserveManual'
-  | 'finalizeManual'
   | 'correctShipping'
   | 'correctSquareEdition';
 
@@ -85,6 +90,7 @@ export async function callPrintDomain<T>(
         'createAdminOrderV2',
         'recoverAdminOrder',
         'cancel',
+        'sendPrinter',
       ].includes(operation)
         ? 240000
         : 30000,

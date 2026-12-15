@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { formatAdminDate, formatAdminDateTime } from '@/lib/date-utils';
 import {
   AdminPrintAddressFields,
@@ -29,6 +29,8 @@ interface LuluQuote extends LuluShippingQuote {
 
 interface PrintView {
   printRequestId?: string;
+  title?: string;
+  partner?: { id: string; name: string; email: string } | null;
   provider: string;
   status: string;
   canCancelBeforeDispatch?: boolean;
@@ -54,6 +56,7 @@ interface PrintView {
   adminOrder?: boolean;
   orderOrigin?: 'customer' | 'staff_proof' | 'admin_order';
   automaticReleaseQueued?: boolean;
+  automaticPartnerRelease?: boolean;
   review?: {
     status: 'awaiting_response' | 'approved' | 'window_ended' | 'objection' | 'staff_review';
     deadline: string | null;
@@ -88,11 +91,18 @@ interface PrintView {
     sentAt: string | null;
     supplierValidated?: boolean;
     issues?: string[];
+    proofIdentity?: string;
+    canAcceptLayout?: boolean;
+    canFixLayout?: boolean;
+    layoutAccepted?: { actor: string; acceptedAt: string } | null;
+    findings?: PrintFinding[];
+    correction?: { available: boolean; attempts: string[]; algorithm: string };
   } | null;
   holdReason: string | null;
   quote: LuluQuote | null;
   vendor: {
     id?: string;
+    reservationId?: string;
     status?: string;
     tracking: unknown;
     orderId?: string | number | null;
@@ -138,6 +148,14 @@ interface PrintView {
     >;
   };
   taxIdPresent: boolean;
+}
+
+interface PrintFinding {
+  code: string;
+  severity: 'critical' | 'warning';
+  chapterNumber?: number;
+  pageNumbers?: number[];
+  nonEmptyLineCount?: number;
 }
 
 interface ShippingAddress {
@@ -291,11 +309,13 @@ function StateHistory({
   ticketStatus,
   ticketCreatedAt,
   ticketUpdatedAt,
+  children,
 }: {
   view: PrintView;
   ticketStatus: string;
   ticketCreatedAt?: string;
   ticketUpdatedAt?: string;
+  children?: ReactNode;
 }) {
   const events = [
     { at: ticketCreatedAt, label: 'Ticket created' },
@@ -304,6 +324,10 @@ function StateHistory({
       label: 'Ticket last updated',
     },
     { at: view.proof?.sentAt, label: `Proof version ${view.proofVersion} emailed` },
+    {
+      at: view.proof?.layoutAccepted?.acceptedAt,
+      label: `Proof version ${view.proofVersion} layout accepted by ${view.proof?.layoutAccepted?.actor}`,
+    },
     { at: view.vendor?.createdAt, label: 'Lulu job created' },
     ...(view.vendor?.lines?.map((line, index) => ({
       at: line.status?.changed,
@@ -318,7 +342,8 @@ function StateHistory({
 
   return (
     <details className="rounded-lg border border-base-300 p-3 text-sm">
-      <summary className="cursor-pointer font-semibold">Print state and history</summary>
+      <summary className="cursor-pointer font-semibold">Details</summary>
+      {children}
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt>Support ticket status</dt>
         <dd>{ticketStatus}</dd>
@@ -326,7 +351,61 @@ function StateHistory({
         <dd>{view.status}</dd>
         <dt>{view.provider === 'lulu' ? 'Lulu job status' : 'Manual dispatch outcome'}</dt>
         <dd>{view.vendor?.status ?? '—'}</dd>
+        {view.lastError && (
+          <>
+            <dt>Latest service update</dt>
+            <dd>{view.lastError}</dd>
+          </>
+        )}
+        {view.squareEdition && (
+          <>
+            <dt>Square edition</dt>
+            <dd className="break-all">{view.squareEdition.revision}</dd>
+            <dt>Manifest generation</dt>
+            <dd>{view.squareEdition.manifest.generation}</dd>
+            <dt>Manifest SHA-256</dt>
+            <dd className="break-all">{view.squareEdition.manifest.sha256}</dd>
+          </>
+        )}
       </dl>
+      {view.proof && (
+        <>
+          <p>
+            Proof version {view.proofVersion} · {view.proof.pageCount} pages
+          </p>
+          {view.proof.normalizedPageCount &&
+            view.proof.normalizedPageCount !== view.proof.pageCount && (
+              <p>Lulu normalized page count {view.proof.normalizedPageCount}</p>
+            )}
+          {view.proof.coverDimensions && (
+            <p>
+              Cover spread {view.proof.coverDimensions.width.toFixed(1)} ×{' '}
+              {view.proof.coverDimensions.height.toFixed(1)} pt
+            </p>
+          )}
+          {view.provider === 'lulu' && (
+            <p>
+              Lulu file validation {view.proof.supplierValidated ? 'passed' : 'pending'}
+              {view.proof.podPackageId ? ` · SKU ${view.proof.podPackageId}` : ''}
+            </p>
+          )}
+          {!!view.proof.issues?.length && <p>Quality checks {view.proof.issues.join(', ')}</p>}
+          {!!view.proof.findings?.length && (
+            <ul className="list-disc pl-5">
+              {view.proof.findings.map((finding, index) => (
+                <li key={`${finding.code}-${index}`}>
+                  {finding.severity} · {finding.code}
+                </li>
+              ))}
+            </ul>
+          )}
+          {view.proof.correction && (
+            <p>
+              {view.proof.correction.algorithm} · {view.proof.correction.attempts.join(', ')}
+            </p>
+          )}
+        </>
+      )}
       {events.length > 0 && (
         <ol className="mt-2 list-disc space-y-1 pl-5">
           {events.map(({ at, formatted, label }) => (
@@ -366,6 +445,10 @@ export function PrintSettings() {
   const [limit, setLimit] = useState('');
   const [reviewHours, setReviewHours] = useState('24');
   const [automaticRelease, setAutomaticRelease] = useState(false);
+  const [partnerRelease, setPartnerRelease] = useState(false);
+  const [savedPartnerRelease, setSavedPartnerRelease] = useState(false);
+  const [eligiblePartnerCount, setEligiblePartnerCount] = useState<number | null>(null);
+  const [inboxVerified, setInboxVerified] = useState(false);
   const [hardcoverEnabled, setHardcoverEnabled] = useState(false);
   const [hardcoverCredits, setHardcoverCredits] = useState('');
   const [hardcoverChanged, setHardcoverChanged] = useState(false);
@@ -378,6 +461,8 @@ export function PrintSettings() {
       maxEurPerCopy: number;
       proofReviewHours?: number;
       automaticLuluRelease?: boolean;
+      automaticPartnerRelease?: boolean;
+      eligiblePartnerCount?: number | null;
       hardcoverCredits: number | null;
       savedHardcoverCredits?: number | null;
     }>({
@@ -388,6 +473,9 @@ export function PrintSettings() {
         setLimit(String(config.maxEurPerCopy));
         setReviewHours(String(config.proofReviewHours ?? 24));
         setAutomaticRelease(config.automaticLuluRelease === true);
+        setPartnerRelease(config.automaticPartnerRelease === true);
+        setSavedPartnerRelease(config.automaticPartnerRelease === true);
+        setEligiblePartnerCount(config.eligiblePartnerCount ?? null);
         setHardcoverEnabled(config.hardcoverCredits != null);
         setHardcoverCredits(String(config.hardcoverCredits ?? config.savedHardcoverCredits ?? ''));
         setLoaded(true);
@@ -397,18 +485,27 @@ export function PrintSettings() {
   const save = async () => {
     setSaving(true);
     try {
-      await command({
+      const config = await command<{
+        automaticPartnerRelease: boolean;
+        eligiblePartnerCount: number | null;
+      }>({
         operation: 'setConfig',
         defaultProvider: provider,
         maxEurPerCopy: Number(limit),
         proofReviewHours: Number(reviewHours),
         automaticLuluRelease: provider === 'lulu' && automaticRelease,
+        ...(partnerRelease !== savedPartnerRelease && { automaticPartnerRelease: partnerRelease }),
+        ...(partnerRelease && !savedPartnerRelease && inboxVerified && { inboxVerified: true }),
         ...(hardcoverChanged
           ? { hardcoverCredits: hardcoverEnabled ? Number(hardcoverCredits) : null }
           : {}),
       });
       setHardcoverChanged(false);
-      setMessage('Settings saved for future orders.');
+      setSavedPartnerRelease(config.automaticPartnerRelease === true);
+      setPartnerRelease(config.automaticPartnerRelease === true);
+      setEligiblePartnerCount(config.eligiblePartnerCount ?? null);
+      setInboxVerified(false);
+      setMessage('Print settings saved.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to save settings');
     } finally {
@@ -493,6 +590,37 @@ export function PrintSettings() {
             after the review period, or sooner if the purchaser approves online. A reported problem
             pauses the order. Staff proofs and Admin orders are released manually.
           </p>
+          <label className="flex gap-2">
+            <input
+              className="checkbox"
+              type="checkbox"
+              checked={partnerRelease}
+              disabled={!savedPartnerRelease && eligiblePartnerCount === null}
+              onChange={(event) => {
+                setPartnerRelease(event.target.checked);
+                setInboxVerified(false);
+              }}
+            />
+            Automatically email assigned print partners for eligible paid orders
+          </label>
+          <p>
+            Orders send after online approval or when the review period ends. This includes existing
+            orders.{' '}
+            {eligiblePartnerCount === null
+              ? 'Backlog count unavailable. Refresh before enabling.'
+              : `${eligiblePartnerCount} ${eligiblePartnerCount === 1 ? 'order is' : 'orders are'} currently eligible.`}
+          </p>
+          {partnerRelease && !savedPartnerRelease && (
+            <label className="flex gap-2">
+              <input
+                className="checkbox"
+                type="checkbox"
+                checked={inboxVerified}
+                onChange={(event) => setInboxVerified(event.target.checked)}
+              />
+              I verified that the support inbox is processing purchaser objections and holds.
+            </label>
+          )}
           <label>
             Maximum landed EUR per copy{' '}
             <input
@@ -515,6 +643,9 @@ export function PrintSettings() {
               !Number.isFinite(Number(limit)) ||
               Number(limit) < 0 ||
               Number(limit) > 99999999.99 ||
+              (partnerRelease &&
+                !savedPartnerRelease &&
+                (!inboxVerified || eligiblePartnerCount === null)) ||
               (provider === 'lulu' && Number(limit) < 0.01) ||
               (hardcoverEnabled &&
                 (!Number.isInteger(Number(hardcoverCredits)) ||
@@ -531,138 +662,375 @@ export function PrintSettings() {
   );
 }
 
+interface PrinterPreview {
+  toEmail: string;
+  subject: string;
+  bodyText: string;
+  previewId: string;
+  downloadLinks?: { interior: string; cover: string };
+  files: string[];
+}
+
 function ManualPrint({
   ticketId,
   view,
-  refresh,
+  busy,
+  ready,
+  run,
 }: {
   ticketId: string;
   view: PrintView;
-  refresh: () => void;
+  busy: boolean;
+  ready: boolean;
+  run: (operation: string, extra?: Record<string, unknown>) => Promise<void>;
 }) {
-  const [printers, setPrinters] = useState<{ id: string; name: string }[]>([]);
-  const [partnerId, setPartnerId] = useState('');
+  const [printers, setPrinters] = useState<{ id: string; name: string; email: string }[]>([]);
+  const [partnerId, setPartnerId] = useState(view.partner?.id ?? '');
   const [subject, setSubject] = useState(
-    view.proofOnly ? 'Prova de impressão' : 'Livro para impressão',
+    (view.proofOnly ? 'Prova de impressão' : 'Livro para impressão') +
+      (view.title ? ` — ${view.title}` : ''),
   );
-  const [bodyText, setBodyText] = useState(() => {
-    const a = view.shippingAddress;
-    if (view.squareEdition)
-      return `Pedido de ${view.proofOnly ? 'prova de ' : ''}impressão — ${ticketId}`;
-    const binding = view.binding === 'hardcover' ? 'capa dura' : 'capa mole';
-    return [
-      `Pedido de impressão — ${ticketId}`,
-      `Exemplares: ${view.copies} · ${binding}`,
-      '',
-      'Morada de entrega',
-      a.name,
-      a.street1,
-      a.street2,
-      [a.postcode, a.city, a.state_code].filter(Boolean).join(' '),
-      a.country_code,
-      a.phone_number,
-      a.email,
-    ]
-      .filter((value) => value !== undefined)
-      .join('\n');
-  });
-  const [busy, setBusy] = useState(false);
+  const [bodyText, setBodyText] = useState('');
+  const [preview, setPreview] = useState<PrinterPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [message, setMessage] = useState('');
   const [checkedInbox, setCheckedInbox] = useState(false);
   useEffect(() => {
-    void fetch('/api/admin/partners')
+    const controller = new AbortController();
+    void fetch('/api/admin/partners', { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error('Could not load printer partners');
         return response.json();
       })
       .then((result) => {
+        if (controller.signal.aborted) return;
         const list = (result.data || []).filter(
           (partner: { type: string; status: string; email?: string }) =>
             partner.type === 'printer' && partner.status === 'active' && partner.email,
         );
         setPrinters(list);
       })
-      .catch(() => setMessage('Could not load printer partners.'));
+      .catch(() => {
+        if (!controller.signal.aborted) setMessage('Could not load printer partners.');
+      });
+    return () => controller.abort();
   }, []);
-  const send = async () => {
-    setBusy(true);
+  const clearPreview = () => {
+    setPreview(null);
     setCheckedInbox(false);
+  };
+  const draft = { subject, bodyText, proofVersion: view.proofVersion };
+  const previewEmail = async () => {
+    setPreviewing(true);
+    clearPreview();
     setMessage('');
     try {
-      const response = await fetch('/api/admin/print/manual', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketId,
-          partnerId,
-          proofVersion: view.proofVersion,
-          checkedInbox,
-          subject,
-          bodyText,
-        }),
-      });
-      const result = await response.json().catch(() => null);
-      if (!response.ok || !result) throw new Error(result?.error || 'Dispatch failed');
-      setMessage(
-        result.outcome === 'sent'
-          ? 'Request sent to the printer.'
-          : 'Delivery is uncertain. Check the delivery before taking further action.',
+      setPreview(
+        await command<PrinterPreview>({ operation: 'previewPrinter', ticketId, ...draft }),
       );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Dispatch could not be confirmed');
+      setMessage(error instanceof Error ? error.message : 'Email preview could not be loaded.');
     } finally {
-      setBusy(false);
-      refresh();
+      setPreviewing(false);
     }
   };
+  const activePartner = printers.find((printer) => printer.id === partnerId);
+  const assigned = Boolean(
+    activePartner &&
+    view.partner?.id === activePartner.id &&
+    view.partner.name === activePartner.name &&
+    view.partner.email === activePartner.email,
+  );
   return (
-    <div className="space-y-2">
-      <h4 className="font-semibold">Send current proof to printer</h4>
-      <select
-        aria-label="Printer"
-        className="select select-bordered select-sm"
-        value={partnerId}
-        onChange={(event) => setPartnerId(event.target.value)}
-      >
-        <option value="">Select printer</option>
-        {printers.map((printer) => (
-          <option key={printer.id} value={printer.id}>
-            {printer.name}
-          </option>
-        ))}
-      </select>
-      <input
-        aria-label="Email subject"
-        className="input input-bordered input-sm w-full"
-        value={subject}
-        onChange={(event) => setSubject(event.target.value)}
-      />
-      <textarea
-        aria-label="Email message"
-        className="textarea textarea-bordered w-full"
-        value={bodyText}
-        onChange={(event) => setBodyText(event.target.value)}
-      />
-      <label className="flex gap-2">
-        <input
-          type="checkbox"
-          checked={checkedInbox}
-          onChange={(event) => setCheckedInbox(event.target.checked)}
-        />
-        {view.proofOnly
-          ? 'I reviewed staff proof version'
-          : 'I checked the inbox and reviewed proof version'}{' '}
-        {view.proofVersion}.
-      </label>
-      <button
-        className="btn btn-sm"
-        disabled={busy || !checkedInbox || !partnerId || !subject.trim() || !bodyText.trim()}
-        onClick={() => void send()}
-      >
-        Send print request
-      </button>
+    <fieldset className="space-y-2" disabled={busy || previewing}>
+      <legend className="font-semibold">Print partner email</legend>
+      <div className="flex flex-wrap gap-2">
+        <select
+          aria-label="Printer"
+          className="select select-bordered select-sm"
+          value={partnerId}
+          onChange={(event) => {
+            setPartnerId(event.target.value);
+            clearPreview();
+          }}
+        >
+          <option value="">Select printer</option>
+          {view.partner && !printers.some((printer) => printer.id === view.partner?.id) && (
+            <option value={view.partner.id} disabled>
+              {view.partner.name} (unavailable)
+            </option>
+          )}
+          {printers.map((printer) => (
+            <option key={printer.id} value={printer.id}>
+              {printer.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!activePartner || assigned}
+          onClick={() => void run('assignPrinter', { partnerId, proofVersion: view.proofVersion })}
+        >
+          Save printer
+        </button>
+      </div>
+      {assigned && view.status !== 'preparing' && view.proof?.qaPassed && (
+        <>
+          <label className="block">
+            Email subject
+            <input
+              className="input input-bordered input-sm w-full"
+              value={subject}
+              maxLength={200}
+              onChange={(event) => {
+                setSubject(event.target.value);
+                clearPreview();
+              }}
+            />
+          </label>
+          <label className="block">
+            Additional message to printer
+            <textarea
+              className="textarea textarea-bordered w-full"
+              value={bodyText}
+              maxLength={5000}
+              onChange={(event) => {
+                setBodyText(event.target.value);
+                clearPreview();
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!subject.trim()}
+            onClick={() => void previewEmail()}
+          >
+            {previewing ? 'Loading email preview…' : 'Preview printer email'}
+          </button>
+          {preview && (
+            <div className="space-y-2 rounded-box border border-base-300 p-3">
+              <p>To {preview.toEmail}</p>
+              <p className="font-semibold">{preview.subject}</p>
+              <p className="whitespace-pre-wrap break-words">{preview.bodyText}</p>
+              {preview.downloadLinks ? (
+                <ul>
+                  <li>
+                    <a
+                      href={preview.downloadLinks.interior}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="link"
+                    >
+                      Interior PDF link
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href={preview.downloadLinks.cover}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="link"
+                    >
+                      Cover PDF link
+                    </a>
+                  </li>
+                </ul>
+              ) : (
+                <p>PDF attachments {preview.files.join(' · ')}</p>
+              )}
+              {ready && (
+                <label className="flex gap-2">
+                  <input
+                    type="checkbox"
+                    checked={checkedInbox}
+                    onChange={(event) => setCheckedInbox(event.target.checked)}
+                  />
+                  {view.proofOnly || view.adminOrder
+                    ? 'I reviewed proof version'
+                    : 'I checked the inbox and reviewed proof version'}{' '}
+                  {view.proofVersion}.
+                </label>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!ready || !checkedInbox}
+                onClick={() => {
+                  clearPreview();
+                  void run('sendPrinter', {
+                    ...draft,
+                    previewId: preview.previewId,
+                    checkedInbox: true,
+                  });
+                }}
+              >
+                Send print request
+              </button>
+            </div>
+          )}
+        </>
+      )}
       {message && <p role="status">{message}</p>}
-    </div>
+    </fieldset>
+  );
+}
+
+function findingMessage(finding: PrintFinding) {
+  const chapter = finding.chapterNumber ? `Chapter ${finding.chapterNumber}` : 'A chapter';
+  const page = finding.pageNumbers?.length === 1 ? ` on page ${finding.pageNumbers[0]}` : '';
+  switch (finding.code) {
+    case 'image_below_300_ppi':
+      return 'An image is below 300 PPI.';
+    case 'chapter_start_not_detected':
+      return `The opening of ${chapter.toLowerCase()} could not be found in the interior PDF.`;
+    case 'chapter_start_even_page':
+      return `${chapter} starts on an even-numbered page${page ? ` (${finding.pageNumbers?.[0]})` : ''}. Chapters must open on a right-hand page.`;
+    case 'chapter_sparse_last_page': {
+      const lines = finding.nonEmptyLineCount;
+      const count = lines === 1 ? 'one line' : lines === 2 ? 'two lines' : `${lines} lines`;
+      return lines === undefined
+        ? `${chapter} has a sparse ending${page}.`
+        : `${chapter} ends with just ${count}${page}.`;
+    }
+    case 'missing_content':
+    case 'content_validation':
+      return `Expected book content could not be verified${page}. Check the PDF against the manuscript.`;
+    case 'corrupt_pdf':
+    case 'pdf_invalid':
+      return 'A print PDF could not be read. Generate a valid PDF before release.';
+    case 'safe_margin_violation':
+      return finding.chapterNumber
+        ? `${chapter} has content outside the safe print margins${page}.`
+        : `Content falls outside the safe print margins${page}.`;
+    case 'unexpected_blank_page':
+      return `The interior PDF has an unexpected blank page${page ? ` (${finding.pageNumbers?.[0]})` : ''}.`;
+    case 'cover_geometry_invalid':
+    case 'cover_size_invalid':
+      return 'The cover PDF has the wrong dimensions for this book.';
+    case 'cover_title_missing':
+      return 'The book title is missing from the cover.';
+    case 'cover_logo_missing':
+      return 'The Mythoria logo is missing from the back cover.';
+    case 'cover_qr_missing':
+      return 'The QR code is missing from the back cover.';
+    case 'spine_text_not_allowed':
+      return 'The cover spine has text, but this book has fewer than 60 pages.';
+    case 'double_spaces_detected':
+      return `Consecutive spaces appear in the chapter text${page}.`;
+    case 'inline_font_size_override':
+      return `Some chapter text uses a different font size${page}.`;
+    default:
+      if (finding.code.startsWith('cover_'))
+        return 'Inspect the cover PDF for a print quality issue.';
+      return finding.severity === 'critical'
+        ? `A print defect was found${page}. Correct it before releasing this proof.`
+        : `Review the layout${page} before sending this proof.`;
+  }
+}
+
+function ProofLayout({
+  proof,
+  proofVersion,
+  editable,
+  busy,
+  run,
+}: {
+  proof: NonNullable<PrintView['proof']>;
+  proofVersion: number;
+  editable: boolean;
+  busy: boolean;
+  run: (operation: string, extra?: Record<string, unknown>) => Promise<void>;
+}) {
+  const findings = proof.findings ?? [];
+  const activeFindings = proof.layoutAccepted
+    ? findings.filter((finding) => finding.severity === 'critical')
+    : findings;
+  const hasCriticalFinding = activeFindings.some((finding) => finding.severity === 'critical');
+  const isCoverFinding = (finding: PrintFinding) =>
+    finding.code.startsWith('cover_') || finding.code === 'spine_text_not_allowed';
+  const coverFinding = activeFindings.some(isCoverFinding);
+  const interiorPages = Array.from(
+    new Set(
+      activeFindings.flatMap((finding) =>
+        isCoverFinding(finding) ? [] : (finding.pageNumbers ?? []),
+      ),
+    ),
+  );
+  const proofIdentity = proof.proofIdentity;
+  const canAccept =
+    editable &&
+    proofIdentity &&
+    !hasCriticalFinding &&
+    proof.canAcceptLayout &&
+    !proof.layoutAccepted;
+  const canFix = editable && proofIdentity && !hasCriticalFinding && proof.canFixLayout;
+  return (
+    <section className="space-y-2" aria-label="Current proof">
+      {activeFindings.length > 0 && (
+        <ul className="list-disc space-y-1 pl-5">
+          {activeFindings.map((finding, index) => (
+            <li key={`${finding.code}-${index}`}>{findingMessage(finding)}</li>
+          ))}
+        </ul>
+      )}
+      {proof.layoutAccepted && <p>Layout accepted for proof version {proofVersion}.</p>}
+      {!findings.length && proof.issues?.includes('image_below_300_ppi') && (
+        <p>An image is below 300 PPI.</p>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {proof.interiorUrl &&
+          interiorPages.map((page) => (
+            <a
+              key={page}
+              className="link"
+              href={`${proof.interiorUrl.split('#')[0]}#page=${page}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View page {page}
+            </a>
+          ))}
+        {coverFinding && proof.coverUrl && (
+          <a className="link" href={proof.coverUrl} target="_blank" rel="noreferrer">
+            View cover
+          </a>
+        )}
+        {canFix && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={busy}
+            onClick={() => void run('fixLayout', { proofVersion, proofIdentity })}
+          >
+            Fix automatically
+          </button>
+        )}
+        {canAccept && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => void run('acceptLayout', { proofVersion, proofIdentity })}
+          >
+            Accept current layout
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {proof.interiorUrl && (
+          <a className="link" href={proof.interiorUrl} target="_blank" rel="noreferrer">
+            Interior proof
+          </a>
+        )}
+        {proof.coverUrl && (
+          <a className="link" href={proof.coverUrl} target="_blank" rel="noreferrer">
+            Cover proof
+          </a>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -671,36 +1039,64 @@ export function PrintFulfillment({
   ticketStatus,
   ticketCreatedAt,
   ticketUpdatedAt,
+  owner,
+  details,
 }: {
   ticketId: string;
   ticketStatus: string;
   ticketCreatedAt?: string;
   ticketUpdatedAt?: string;
+  owner?: ReactNode;
+  details?: ReactNode;
 }) {
   const [view, setView] = useState<PrintView | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const commandInFlight = useRef(false);
+  const [activeOperation, setActiveOperation] = useState('');
   const [reason, setReason] = useState('');
   const [cancelReason, setCancelReason] = useState('');
+  const [cancelExpandedFor, setCancelExpandedFor] = useState<string | null>(null);
+  const cancelFormId = useId();
+  const [retryReason, setRetryReason] = useState('');
+  const [verifiedNotSent, setVerifiedNotSent] = useState(false);
   const [checkedInbox, setCheckedInbox] = useState(false);
   const [amount, setAmount] = useState('');
   const [correctedRevision, setCorrectedRevision] = useState('');
   const [correctionReason, setCorrectionReason] = useState('');
   const run = useCallback(
     async (operation: string, extra: Record<string, unknown> = {}) => {
+      if (commandInFlight.current) return;
+      commandInFlight.current = true;
       setBusy(true);
+      setActiveOperation(operation);
       setMessage('');
       setCheckedInbox(false);
       setAmount('');
       try {
         const result = await command<PrintView>({ operation, ticketId, ...extra });
         setView(result);
+        if (operation === 'cancelBeforeDispatch') setCancelExpandedFor(null);
+        if (operation === 'retryPrinter') {
+          setVerifiedNotSent(false);
+          setRetryReason('');
+        }
       } catch (error) {
         setMessage(error instanceof Error ? error.message : 'Print command failed');
         if (
-          error instanceof PrintCommandError &&
-          error.status === 409 &&
-          ['selectShipping', 'refreshShipping', 'submit'].includes(operation)
+          operation === 'sendPrinter' ||
+          (error instanceof PrintCommandError &&
+            error.status === 409 &&
+            [
+              'selectShipping',
+              'refreshShipping',
+              'submit',
+              'revise',
+              'acceptLayout',
+              'fixLayout',
+              'assignPrinter',
+              'retryPrinter',
+            ].includes(operation))
         ) {
           const updated = await command<PrintView>({ operation: 'get', ticketId }).catch(
             () => null,
@@ -708,7 +1104,9 @@ export function PrintFulfillment({
           if (updated) setView(updated);
         }
       } finally {
+        commandInFlight.current = false;
         setBusy(false);
+        setActiveOperation('');
       }
     },
     [ticketId],
@@ -730,14 +1128,15 @@ export function PrintFulfillment({
   const closed = ticketStatus === 'closed' || ticketStatus === 'resolved';
   const status = view?.status;
   const awaitingAutomaticRelease = Boolean(
-    view?.automaticReleaseQueued && status === 'proof_ready',
+    (view?.automaticReleaseQueued || view?.automaticPartnerRelease) && status === 'proof_ready',
   );
   useEffect(() => {
     if (
       closed ||
       busy ||
       !status ||
-      (!awaitingAutomaticRelease && !['pending', 'preparing', 'submitting'].includes(status))
+      (!awaitingAutomaticRelease &&
+        !['pending', 'preparing', 'submitting', 'manual_dispatching'].includes(status))
     ) {
       return;
     }
@@ -793,14 +1192,15 @@ export function PrintFulfillment({
         blockReason: releaseBlock,
       })
     : null;
-  const editable = Boolean(
+  const canManageOrder = Boolean(
     view &&
     !closed &&
     !view.cancellationRequestedAt &&
     !hasVendor &&
-    orderState?.stage !== 'supplier' &&
-    editableStatuses.includes(view.status),
+    orderState?.stage !== 'supplier',
   );
+  const editable = canManageOrder && Boolean(status && editableStatuses.includes(status));
+  const canAssignPrinter = canManageOrder && (editable || status === 'preparing');
   const onHold = status === 'held' || Boolean(view?.holdReason);
   const luluSelectionBlock =
     view?.squareLuluBlockReason ||
@@ -819,9 +1219,24 @@ export function PrintFulfillment({
     view.proof?.qaPassed &&
     (Boolean(view.proof.sentAt) || skipInboxCheck) &&
     (skipInboxCheck ||
-      !view.review ||
-      !['awaiting_response', 'objection'].includes(view.review.status)) &&
+      view.review?.status === 'approved' ||
+      view.review?.status === 'window_ended') &&
     !onHold;
+  const needsFreshReview = Boolean(
+    editable &&
+    !onHold &&
+    !skipInboxCheck &&
+    view?.proof?.qaPassed &&
+    view.proof.sentAt &&
+    (!view.review || view.review.status === 'staff_review'),
+  );
+  const canReviewLayout = Boolean(
+    editable &&
+    !onHold &&
+    status === 'manual_review' &&
+    (view?.proof?.canAcceptLayout || view?.proof?.canFixLayout) &&
+    !view.proof.findings?.some((finding) => finding.severity === 'critical'),
+  );
   const canManageLuluShipping =
     editable &&
     view?.provider === 'lulu' &&
@@ -840,10 +1255,10 @@ export function PrintFulfillment({
     view?.provider === 'lulu' && status && luluReconciliationStatuses.includes(status);
   const luluSubmissionUnconfirmed = status !== 'submitted' || !hasVendor;
   const trackingUrls = luluTrackingUrls(view?.vendor ?? null);
+  const reservationId = view?.vendor?.reservationId;
   return (
     <div className="card bg-base-100 shadow-sm">
       <div className="card-body">
-        <h3 className="card-title">Print fulfillment</h3>
         {message && <p role="alert">{message}</p>}
         {!view &&
           (message ? (
@@ -860,66 +1275,39 @@ export function PrintFulfillment({
           ))}
         {view && (
           <>
-            {orderState && (
-              <p className="font-semibold" role="status">
-                {orderState.label}
-              </p>
-            )}
-            {editable && luluSelectionBlock && (
-              <p>
-                {luluSelectionBlock}{' '}
-                {fasterDelivery
-                  ? 'Resolve the Lulu issue to fulfill the selected delivery.'
-                  : 'Use the manual printer path if approved for this order.'}
-              </p>
-            )}
-            {view.proofOnly ? (
-              <p className="font-semibold">Staff proof · One copy · No customer charge</p>
-            ) : view.adminOrder ? (
-              <p className="font-semibold">
-                Admin print order · {view.copies} {view.copies === 1 ? 'copy' : 'copies'} · No
-                customer charge
-              </p>
-            ) : null}
+            <h4 className="text-xl font-semibold">{view.title || 'Print order'}</h4>
             <p>
               {view.printRequestId && `Order #${view.printRequestId.slice(0, 8).toUpperCase()} · `}
-              Provider {view.provider} · {view.copies} {view.copies === 1 ? 'copy' : 'copies'} ·{' '}
-              {view.binding}
+              {view.copies} {view.copies === 1 ? 'copy' : 'copies'} · {view.binding}
+              {view.squareEdition ? ' · Square (8.5 × 8.5 in)' : ' · A5'}
+              {' · '}
+              {fasterDelivery ? 'Faster delivery · Lulu Ground' : 'Normal delivery'}
+              {fasterDelivery &&
+                typeof view.fasterDeliveryCredits === 'number' &&
+                ` · ${view.fasterDeliveryCredits} ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
             </p>
+            <p>
+              Printer {view.provider === 'lulu' ? 'Lulu' : (view.partner?.name ?? 'To be assigned')}
+              {view.proofOnly ? ' · Staff proof' : view.adminOrder ? ' · Admin print order' : ''}
+            </p>
+            {orderState && (
+              <p className="font-semibold" role="status">
+                {canReviewLayout ? 'Review the current proof layout' : orderState.label}
+              </p>
+            )}
+            {activeOperation === 'fixLayout' || status === 'pending' || status === 'preparing' ? (
+              <p role="status">Preparing and checking the proof files…</p>
+            ) : activeOperation === 'acceptLayout' ? (
+              <p role="status">Recording layout acceptance…</p>
+            ) : activeOperation === 'sendPrinter' ? (
+              <p role="status">Sending the print request…</p>
+            ) : null}
+            {editable && luluSelectionBlock && <p>{luluSelectionBlock}</p>}
             {view.cancellationRequestedAt && !view.cancellation && (
               <p className="alert alert-warning">
                 The purchaser requested cancellation on{' '}
                 {new Date(view.cancellationRequestedAt).toLocaleString()}. Dispatch is paused.
               </p>
-            )}
-            {view.canCancelBeforeDispatch && (
-              <form
-                className="space-y-2 rounded-box border border-error/40 p-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run('cancelBeforeDispatch', { reason: cancelReason.trim() });
-                }}
-              >
-                <p className="font-semibold">Cancel before printing</p>
-                <p>This permanently stops fulfillment and starts any refund due.</p>
-                <label className="form-control">
-                  <span className="label-text">Cancellation reason</span>
-                  <textarea
-                    className="textarea textarea-bordered w-full"
-                    maxLength={500}
-                    required
-                    value={cancelReason}
-                    onChange={(event) => setCancelReason(event.target.value)}
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="btn btn-error btn-sm"
-                  disabled={busy || !cancelReason.trim()}
-                >
-                  Cancel order before printing
-                </button>
-              </form>
             )}
             {view.cancellation && (
               <div className="space-y-1 rounded-box bg-base-200 p-3 wrap-anywhere">
@@ -951,14 +1339,6 @@ export function PrintFulfillment({
                 {!view.cancellation.notifyPurchaser && <p>No customer charge to refund.</p>}
               </div>
             )}
-            {fasterDelivery && (
-              <p className="font-semibold">
-                Customer selected Faster delivery · Lulu GROUND
-                {typeof view.fasterDeliveryCredits === 'number' &&
-                  ` · ${view.fasterDeliveryCredits} ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
-              </p>
-            )}
-            <p>Limit: €{view.maxEurPerCopy} per copy</p>
             {view.review && !skipInboxCheck && (
               <p>
                 Customer proof review ·{' '}
@@ -975,6 +1355,19 @@ export function PrintFulfillment({
                   ` · Deadline ${new Date(view.review.deadline).toLocaleString()}`}
               </p>
             )}
+            {needsFreshReview && (
+              <p>Revise the proof to start a purchaser review period before release.</p>
+            )}
+            {view.proof && (
+              <ProofLayout
+                proof={view.proof}
+                proofVersion={view.proofVersion}
+                editable={editable && !onHold}
+                busy={busy}
+                run={run}
+              />
+            )}
+            {owner}
             {view.reviewIssues?.map((issue) => (
               <div key={issue.id} className={issue.resolvedAt ? 'alert' : 'alert alert-warning'}>
                 <p>
@@ -1004,27 +1397,6 @@ export function PrintFulfillment({
                 )}
               </div>
             ))}
-            <StateHistory
-              view={view}
-              ticketStatus={ticketStatus}
-              ticketCreatedAt={ticketCreatedAt}
-              ticketUpdatedAt={ticketUpdatedAt}
-            />
-            {view.squareEdition && (
-              <div className="space-y-1">
-                <h4 className="font-semibold">Square hardcover (8.5 × 8.5 in)</h4>
-                <p>Edition {view.squareEdition.revision}</p>
-                {view.provider === 'lulu' && (
-                  <p>
-                    Lulu {view.squareEdition.luluEnvironment} · {view.squareEdition.podPackageId}
-                  </p>
-                )}
-                <p className="break-all text-sm">
-                  Manifest generation {view.squareEdition.manifest.generation} · SHA-256{' '}
-                  {view.squareEdition.manifest.sha256}
-                </p>
-              </div>
-            )}
             <div className="space-y-1">
               <h4 className="font-semibold">Shipping address for this order</h4>
               {view.purchaserEmail && (
@@ -1050,11 +1422,6 @@ export function PrintFulfillment({
                 <div>{view.shippingAddress.email}</div>
               </address>
             </div>
-            {view.lastError && (
-              <p role={orderState?.group === 'needs_attention' ? 'alert' : 'status'}>
-                {view.lastError}
-              </p>
-            )}
             {view.holdReason && <p>Hold reason — {view.holdReason}</p>}
             {view.holdReason && editable && (
               <ShippingCorrection
@@ -1117,57 +1484,19 @@ export function PrintFulfillment({
                 </button>
               </form>
             )}
-            {view.proof && (
-              <div>
-                <p>
-                  Proof version {view.proofVersion} · {view.proof.pageCount} pages
-                  {view.proof.normalizedPageCount &&
-                    view.proof.normalizedPageCount !== view.proof.pageCount &&
-                    ` (Lulu normalized: ${view.proof.normalizedPageCount} pages)`}{' '}
-                  · QA {view.proof.qaPassed ? 'passed' : 'not passed'}
-                  {!skipInboxCheck && ` · Emailed ${view.proof.sentAt || 'not sent'}`}
-                </p>
-                {view.proof.coverDimensions && (
-                  <p className="text-xs text-base-content/70">
-                    Cover spread: {view.proof.coverDimensions.width.toFixed(1)} ×{' '}
-                    {view.proof.coverDimensions.height.toFixed(1)} pt
-                    {view.proof.podPackageId ? ` · SKU ${view.proof.podPackageId}` : ''}
-                  </p>
-                )}
-                {view.provider === 'lulu' && (
-                  <p>Lulu file validation {view.proof.supplierValidated ? 'passed' : 'pending'}</p>
-                )}
-                <p>
-                  <a
-                    className="link"
-                    href={view.proof.interiorUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Interior proof
-                  </a>{' '}
-                  ·{' '}
-                  <a className="link" href={view.proof.coverUrl} target="_blank" rel="noreferrer">
-                    Cover proof
-                  </a>
-                </p>
-                {!!view.proof.issues?.length && (
-                  <ul className="list-disc pl-5">
-                    {view.proof.issues.map((issue) => (
-                      <li key={issue}>
-                        {issue === 'image_below_300_ppi' ? 'An image is below 300 PPI.' : issue}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {ready && view.provider === 'manual' && !fasterDelivery && (
+            {canAssignPrinter && view.provider === 'manual' && !fasterDelivery && (
               <ManualPrint
-                key={view.proofVersion}
+                key={JSON.stringify([
+                  view.proofVersion,
+                  view.proof?.proofIdentity,
+                  view.partner,
+                  view.shippingAddress,
+                ])}
                 view={view}
                 ticketId={ticketId}
-                refresh={() => void run('get')}
+                ready={Boolean(ready)}
+                busy={busy}
+                run={run}
               />
             )}
             {quote && (
@@ -1320,27 +1649,64 @@ export function PrintFulfillment({
                 </button>
               </div>
             )}
-            {status === 'manual_dispatching' && (
+            {(status === 'manual_dispatching' || status === 'manual_uncertain') && (
               <div className="space-y-2">
-                <p>Refresh the dispatch status to check whether the printer email was sent.</p>
-                <button
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() => void run('reconcile')}
-                >
-                  Refresh dispatch status
-                </button>
+                <p>
+                  {status === 'manual_dispatching'
+                    ? 'Waiting for the printer email outcome.'
+                    : 'Printer email delivery is uncertain. Check the delivery record and confirm with the printer before retrying.'}
+                </p>
+                {reservationId && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() => void run('verifyPrinter', { reservationId })}
+                  >
+                    Verify printer email
+                  </button>
+                )}
+                {status === 'manual_uncertain' && !closed && reservationId && (
+                  <div className="space-y-2">
+                    <label className="flex gap-2">
+                      <input
+                        type="checkbox"
+                        checked={verifiedNotSent}
+                        onChange={(event) => setVerifiedNotSent(event.target.checked)}
+                      />
+                      I verified that this request was never sent to the printer.
+                    </label>
+                    {verifiedNotSent && (
+                      <>
+                        <label className="block">
+                          Verification evidence
+                          <textarea
+                            className="textarea textarea-bordered w-full"
+                            required
+                            maxLength={500}
+                            value={retryReason}
+                            onChange={(event) => setRetryReason(event.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy || !retryReason.trim()}
+                          onClick={() =>
+                            void run('retryPrinter', {
+                              reservationId,
+                              verifiedNotSent: true,
+                              reason: retryReason.trim(),
+                            })
+                          }
+                        >
+                          Return to manual release
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
-            {status === 'manual_uncertain' && (
-              <p>
-                Check the delivery record and contact the printer before sending the proof again.
-                Record the outcome in the{' '}
-                <a href="#ticket-comments" className="link">
-                  ticket comments
-                </a>
-                .
-              </p>
             )}
             {status === 'manual_sent' && (
               <p>
@@ -1373,15 +1739,23 @@ export function PrintFulfillment({
                       {view.squareEdition ? 'Prepare for manual printer' : 'Select manual'}
                     </button>
                   )}
-                  {!view.squareEdition && (!fasterDelivery || view.provider === 'lulu') && (
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => void run('revise')}
-                    >
-                      Revise proof
-                    </button>
-                  )}
+                  {(!view.squareEdition || needsFreshReview) &&
+                    (!fasterDelivery || view.provider === 'lulu') && (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          aria-describedby="revise-proof-description"
+                          onClick={() => void run('revise', { proofVersion: view.proofVersion })}
+                        >
+                          Revise proof
+                        </button>
+                        <p id="revise-proof-description" className="text-sm">
+                          Creates a new proof version.
+                        </p>
+                      </div>
+                    )}
                   {mayPrepare && (
                     <button
                       className="btn btn-sm"
@@ -1426,7 +1800,7 @@ export function PrintFulfillment({
                 )}
               </>
             )}
-            {editable && !onHold && status === 'manual_review' && (
+            {editable && !onHold && status === 'manual_review' && !canReviewLayout && (
               <p>
                 {view.proof?.qaPassed === false
                   ? view.squareEdition
@@ -1437,13 +1811,17 @@ export function PrintFulfillment({
                   : 'Review the preparation issue, then prepare the proof again once it is resolved.'}
               </p>
             )}
-            {editable && !onHold && status === 'proof_ready' && !ready && (
-              <p>
-                {view.proof?.qaPassed
-                  ? 'Confirm delivery of the current proof email before releasing this order.'
-                  : 'Review the proof files and correct any QA issues before generating a new proof.'}
-              </p>
+            {editable && !onHold && status === 'proof_ready' && !view.proof?.qaPassed && (
+              <p>Correct the print defects and prepare a new proof.</p>
             )}
+            {editable &&
+              !onHold &&
+              status === 'proof_ready' &&
+              view.proof?.qaPassed &&
+              !view.proof.sentAt &&
+              !skipInboxCheck && (
+                <p>Confirm delivery of the current proof email before releasing this order.</p>
+              )}
             {ready && releaseBlock && releaseBlock !== luluSelectionBlock && (
               <p>
                 {releaseBlock}{' '}
@@ -1458,8 +1836,9 @@ export function PrintFulfillment({
             )}
             {awaitingAutomaticRelease && (
               <p>
-                Automatic submission is enabled for this order. The worker sends the reviewed files
-                to Lulu after approval or when the review period ends.
+                {view.provider === 'lulu'
+                  ? 'Lulu receives the proof after online approval or when the review period ends.'
+                  : 'The assigned printer receives an email after online approval or when the review period ends.'}
               </p>
             )}
             {ready &&
@@ -1512,6 +1891,58 @@ export function PrintFulfillment({
                   </button>
                 </fieldset>
               )}
+            <StateHistory
+              view={view}
+              ticketStatus={ticketStatus}
+              ticketCreatedAt={ticketCreatedAt}
+              ticketUpdatedAt={ticketUpdatedAt}
+            >
+              {details}
+            </StateHistory>
+            {view.canCancelBeforeDispatch && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-expanded={cancelExpandedFor === ticketId}
+                  aria-controls={cancelFormId}
+                  onClick={() =>
+                    setCancelExpandedFor(cancelExpandedFor === ticketId ? null : ticketId)
+                  }
+                >
+                  Cancel before printing
+                </button>
+                <form
+                  id={cancelFormId}
+                  hidden={cancelExpandedFor !== ticketId}
+                  className="space-y-2 rounded-box border border-error/40 p-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (cancelExpandedFor !== ticketId) return;
+                    void run('cancelBeforeDispatch', { reason: cancelReason.trim() });
+                  }}
+                >
+                  <p>This permanently stops fulfillment and starts any refund due.</p>
+                  <label className="form-control">
+                    <span className="label-text">Cancellation reason</span>
+                    <textarea
+                      className="textarea textarea-bordered w-full"
+                      maxLength={500}
+                      required
+                      value={cancelReason}
+                      onChange={(event) => setCancelReason(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="btn btn-error btn-sm"
+                    disabled={busy || !cancelReason.trim()}
+                  >
+                    Cancel order before printing
+                  </button>
+                </form>
+              </div>
+            )}
           </>
         )}
       </div>

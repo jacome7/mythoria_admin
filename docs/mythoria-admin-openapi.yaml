@@ -1007,7 +1007,7 @@ paths:
               properties:
                 operation:
                   type: string
-                  enum: [getConfig, setConfig, get, select, prepare, revise, hold, clear, correctShipping, selectShipping, refreshShipping, correctSquareEdition, submit, reconcile, cancel, cancelBeforeDispatch, resolveProofIssue]
+                  enum: [getConfig, setConfig, get, select, prepare, revise, hold, clear, correctShipping, selectShipping, refreshShipping, correctSquareEdition, submit, reconcile, cancel, cancelBeforeDispatch, resolveProofIssue, acceptLayout, fixLayout, assignPrinter, previewPrinter, sendPrinter, verifyPrinter, retryPrinter]
                 ticketId:
                   type: string
                   format: uuid
@@ -1045,10 +1045,49 @@ paths:
                   type: string
                   format: uuid
                   description: Current quote confirmation required for submit.
+                proofVersion:
+                  type: integer
+                  minimum: 1
+                proofIdentity:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                  description: Required for acceptLayout and fixLayout.
+                partnerId:
+                  type: string
+                  format: uuid
+                  description: Active printer required for assignPrinter.
+                previewId:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                  description: Returned by previewPrinter and required by sendPrinter.
+                subject:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Required for previewPrinter and sendPrinter.
+                bodyText:
+                  type: string
+                  maxLength: 5000
+                  description: Additional printer note for previewPrinter and sendPrinter.
+                reservationId:
+                  type: string
+                  format: uuid
+                  description: Required for verifyPrinter and retryPrinter.
+                verifiedNotSent:
+                  type: boolean
+                  enum: [true]
+                  description: Required for retryPrinter alongside the evidence in reason.
+                automaticPartnerRelease:
+                  type: boolean
+                  description: Optional partner dispatch setting. Defaults off.
+                inboxVerified:
+                  type: boolean
+                  enum: [true]
+                  description: Required when first enabling automatic partner release.
                 checkedInbox:
                   type: boolean
                   enum: [true]
-                  description: Required for submit.
+                  description: Required for submit and sendPrinter.
                 confirmedTotalEur:
                   type: number
                   description: Required for submit.
@@ -1124,52 +1163,18 @@ paths:
   /api/admin/print/manual:
     post:
       tags: [Tickets]
-      summary: Dispatch the reviewed paid proof version to an active printer
+      summary: Retired direct paid printer dispatch
+      deprecated: true
       security:
         - AdminSession: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [ticketId, partnerId, proofVersion, checkedInbox, subject, bodyText]
-              properties:
-                ticketId:
-                  type: string
-                  format: uuid
-                partnerId:
-                  type: string
-                  format: uuid
-                proofVersion:
-                  type: integer
-                  minimum: 1
-                checkedInbox:
-                  type: boolean
-                  enum: [true]
-                subject:
-                  type: string
-                  minLength: 1
-                  maxLength: 255
-                bodyText:
-                  type: string
-                  minLength: 1
-                  maxLength: 10000
       responses:
-        '200':
-          description: Fulfillment detail and a sent or uncertain dispatch outcome.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          description: The ticket or current fulfillment state does not allow dispatch.
+        '410':
+          description: Reload the ticket and use the printer email preview and send commands.
   /api/admin/stories/{storyId}/request-print:
     post:
       tags: [Tickets]
-      summary: Dispatch legacy story PDFs to a printer
+      summary: Retired direct legacy printer dispatch
+      deprecated: true
       security:
         - AdminSession: []
       parameters:
@@ -1179,40 +1184,42 @@ paths:
           schema:
             type: string
             format: uuid
+      responses:
+        '410':
+          description: Upgrade the original print ticket before dispatch.
+  /api/tickets/print-dispatch-eligibility:
+    post:
+      tags: [Tickets]
+      summary: Check whether an exact print ticket link is active
+      security:
+        - AdminApiKey: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [partnerId, subject, bodyText, coverPdfUri, interiorPdfUri]
+              required: [ticketId, printRequestId]
               properties:
-                partnerId:
+                ticketId:
                   type: string
                   format: uuid
-                subject:
-                  type: string
-                bodyText:
-                  type: string
-                coverPdfUri:
-                  type: string
-                  format: uri
-                interiorPdfUri:
-                  type: string
-                  format: uri
-                legacyTicketId:
+                printRequestId:
                   type: string
                   format: uuid
-                  description: Optional open legacy ticket for the same story that predates its first paid print reservation.
       responses:
         '200':
-          description: Notification Engine delivery response for the legacy dispatch.
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          description: A paid reservation, legacy ticket mismatch, or stale story files prevent dispatch.
+          description: Eligibility of the exact linked print ticket.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eligible]
+                properties:
+                  eligible:
+                    type: boolean
+        '503':
+          description: Ticket eligibility could not be checked.
   /api/tickets/{id}:
     parameters:
       - name: id
