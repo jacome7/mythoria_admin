@@ -28,6 +28,7 @@ const fields = {
     'duplicates',
     'wrongAmount',
     'wrongSession',
+    'unknownSession',
     'wrongCampaign',
     'unknownCampaign',
     'unknownAmount',

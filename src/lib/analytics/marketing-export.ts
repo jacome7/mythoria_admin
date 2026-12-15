@@ -21,6 +21,7 @@ export function comparePurchases(purchases: Purchase[], rows: (string | null)[][
     duplicates: 0,
     wrongAmount: 0,
     wrongSession: 0,
+    unknownSession: 0,
     wrongCampaign: 0,
     unknownCampaign: 0,
     unknownAmount: 0,
@@ -51,8 +52,12 @@ export function comparePurchases(purchases: Purchase[], rows: (string | null)[][
       Number(shipping ?? 0) !== order.shippingCents
     )
       result.wrongAmount++;
-    if (!client || !session || client !== order.clientId || session !== order.sessionId)
+    if (
+      (client && order.clientId && client !== order.clientId) ||
+      (session && order.sessionId && session !== order.sessionId)
+    )
       result.wrongSession++;
+    else if (!client || !session || !order.clientId || !order.sessionId) result.unknownSession++;
     if (order.campaign && !campaign) result.unknownCampaign++;
     else if (order.campaign && order.campaign !== campaign) result.wrongCampaign++;
   }

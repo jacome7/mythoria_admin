@@ -51,6 +51,21 @@ test('matches private transactions without returning any identifiers', () => {
   };
   const values = [order.transactionId, 'EUR', '472', '28', null, '1.2', '3', 'kids_adventures'];
   expect(comparePurchases([order], []).missing).toBe(1);
+  expect(comparePurchases([{ ...order, clientId: null, sessionId: null }], [values])).toMatchObject(
+    {
+      unknownSession: 1,
+      wrongSession: 0,
+    },
+  );
+  const missingSession = values.map((value, index) => (index === 6 ? null : value));
+  expect(comparePurchases([order], [missingSession])).toMatchObject({
+    unknownSession: 1,
+    wrongSession: 0,
+  });
+  expect(comparePurchases([{ ...order, clientId: '4.5' }], [missingSession])).toMatchObject({
+    unknownSession: 0,
+    wrongSession: 1,
+  });
   const result = comparePurchases(
     [order],
     [values, [order.transactionId, 'EUR', '500', '28', null, '1.2', '4', 'different']],
@@ -60,6 +75,7 @@ test('matches private transactions without returning any identifiers', () => {
     wrongAmount: 1,
     wrongSession: 1,
     wrongCampaign: 1,
+    unknownSession: 0,
     missing: 0,
   });
   expect(JSON.stringify(result)).not.toContain('unique-private');

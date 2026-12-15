@@ -51,4 +51,6 @@ chatgptAds uses the same fields as googleAds. ga4 accepts registrations, checkou
 
 ## Reconciliation
 
+A wrong session requires a confirmed difference between the exported and original client or session IDs. If either side lacks evidence and the available IDs agree, the result is an unknown session. Older payments can have an exported session without a saved checkout session. Never infer the original checkout from a later receipt.
+
 Review missing eligible events, duplicate operations, overdue dispatch, failed attempts, missing sessions and high suppression (at least half of ten comparable events). Inspect aggregate BigQuery differences in cash allocation, original session and campaign. Export queries use explicit daily tables with a dry run and 50 MB cap. Missing exports remain pending for 48 hours after day close. Recheck at 24 hours, 48 hours and D+4. Investigate discrepancies without replaying suppressed events. Investigate any duplicate transaction or amount mismatch immediately. Keep customer-level records in their source systems. Restrict job output to counts and source status.
