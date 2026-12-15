@@ -102,3 +102,15 @@ Release sequence: deploy the compatible receipt and proof endpoints in Notificat
 WebApp calls the service-authenticated `POST /api/tickets/print-dispatched` with `ticketId` and `printRequestId` after confirming a local printer email or a production Lulu submission. Admin verifies the saved fulfillment and moves only a matching open print ticket to In Progress. Repeated callbacks leave the timestamp unchanged. Pending or uncertain attempts, rejected jobs and sandbox submissions do not advance the ticket. This update sends no customer notification. Deploy the Admin endpoint before the WebApp caller.
 
 Hardcover availability and Faster delivery are independently configurable for new eligible orders. The WebApp manages the prices. Existing paid orders retain their accepted choices and use the exact payment linked to the print request. The Admin ticket shows its total, euro balance applied and Stripe amount when present. A supplier account credit is evidence from the printer and is separate from the purchaser's balance and refund.
+
+## Linked print ticket workspace (2026-12-15)
+
+Open a linked print ticket to see the book, ticket controls and owner above fulfillment progress. The highlighted step describes the current order. Closing a support ticket does not mark a shipment delivered. Unlinked legacy requests keep their conversion controls.
+
+Read active holds and purchaser reports first. Mark feedback reviewed acknowledges one report. Use Revise proof for a new version when available. Confirm Clear hold only after resolving the underlying problem. This resumes preparation or review without recording approval. Expand Printer & fulfillment for assignment and local email controls. On eligible holds, Edit address opens the correction form. A supplier address suggestion opens it automatically. Expand Order total for the payment split and Details for service status, IDs and proof diagnostics.
+
+Activity combines available proof, feedback, cancellation and supplier timestamps with ticket comments, newest first. Add internal note uses the internal comment flag and skips customer notification. Post customer comment asks for confirmation because it can notify the customer. Earlier proof files and a complete audit trail are outside this view.
+
+### Missing PDF previews (2026-12-15)
+
+If signing fails, Admin still shows the order, any available PDF and all QA findings. Use **Retry PDF previews** to reload the current order without revising or dispatching it. Review both PDFs before releasing an order. This warning does not clear holds or authorize release.

@@ -37,6 +37,7 @@ interface Ticket {
 }
 
 interface TicketComment {
+  isInternal?: boolean;
   id: string;
   content: string;
   authorType: 'admin' | 'system';
@@ -123,9 +124,16 @@ export default function TicketDetailPage() {
 
           // Transform comments if available
           const transformedComments = (apiData.comments || []).map(
-            (comment: { id: number; body: string; authorId?: string; createdAt: string }) => ({
+            (comment: {
+              id: number;
+              body: string;
+              isInternal?: boolean;
+              authorId?: string;
+              createdAt: string;
+            }) => ({
               id: comment.id.toString(),
               content: comment.body,
+              isInternal: comment.isInternal,
               authorType: comment.authorId ? 'admin' : 'system',
               authorName: comment.authorId ? 'Admin' : 'System',
               createdAt: comment.createdAt,
@@ -280,7 +288,7 @@ export default function TicketDetailPage() {
     }
   };
 
-  const addComment = async () => {
+  const addComment = async (internal = false) => {
     if (!newComment.trim() || !session?.user?.name) return;
 
     setIsAddingComment(true);
@@ -292,6 +300,7 @@ export default function TicketDetailPage() {
         },
         body: JSON.stringify({
           content: newComment.trim(),
+          ...(internal && { isInternal: true }),
           authorName: session.user.name,
         }),
       });
@@ -303,6 +312,7 @@ export default function TicketDetailPage() {
         const transformedComment: TicketComment = {
           id: apiComment.id.toString(),
           content: apiComment.body,
+          isInternal: apiComment.isInternal,
           authorType: apiComment.authorId ? 'admin' : 'system',
           authorName: session.user.name || 'Admin',
           createdAt: apiComment.createdAt,
@@ -571,36 +581,110 @@ export default function TicketDetailPage() {
         reload={fetchTicket}
       />
     );
+    if (ticket && metadata.printRequestId) {
+      return (
+        <PrintFulfillment
+          key={ticketId}
+          ticketId={ticketId}
+          ticketStatus={ticket.status}
+          onDispatched={fetchTicket}
+          ticketCreatedAt={ticket.createdAt}
+          owner={owner}
+          controls={
+            <>
+              <label className="flex items-center gap-2">
+                <span className="label-text">Ticket status</span>
+
+                <select
+                  className="select select-sm rounded-full w-auto"
+                  value={ticket.status}
+                  onChange={(e) => updateTicket({ status: e.target.value as Ticket['status'] })}
+                  disabled={isUpdating}
+                >
+                  <option value="open">Open</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                <span className="label-text">Priority</span>
+
+                <select
+                  className="select select-sm rounded-full w-auto"
+                  value={ticket.priority}
+                  onChange={(e) => updateTicket({ priority: e.target.value as Ticket['priority'] })}
+                  disabled={isUpdating}
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+            </>
+          }
+          customer={{
+            id: effectiveUserId,
+            name: ticket.customerName,
+            email: ticket.customerEmail,
+            phone: ticket.author?.phone || metadata.phone || metadata.author?.phone,
+          }}
+          description={ticket.description}
+          comments={comments}
+          composer={
+            <div className="space-y-2">
+              <textarea
+                className="textarea w-full"
+                aria-label="Ticket comment"
+                placeholder="Write a note or comment…"
+                rows={2}
+                value={newComment}
+                disabled={isAddingComment}
+                onChange={(e) => setNewComment(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="btn btn-sm"
+                  disabled={!newComment.trim() || isAddingComment}
+                  onClick={() => addComment(true)}
+                >
+                  Add internal note
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  disabled={!newComment.trim() || isAddingComment}
+                  onClick={() => {
+                    if (window.confirm('Post this comment? The customer may receive it by email.'))
+                      void addComment();
+                  }}
+                >
+                  Post customer comment
+                </button>
+              </div>
+            </div>
+          }
+          details={
+            <div className="flex flex-wrap gap-3">
+              {metadata.enrichedStory && (
+                <Link href={`/stories/${metadata.enrichedStory.storyId}`} className="link">
+                  Open story
+                </Link>
+              )}
+
+              {metadata.storyId && <p>Story ID {metadata.storyId}</p>}
+              <p>Ticket ID {ticket.id}</p>
+              <p>Print request ID {metadata.printRequestId}</p>
+              <p>Updated {formatAdminDateTime(ticket.updatedAt)}</p>
+            </div>
+          }
+        />
+      );
+    }
     return (
       <div className="card bg-base-100 shadow-sm">
         <div className="card-body">
           <h3 className="card-title text-lg">Print Request Details</h3>
-          {!metadata.printRequestId && owner}
-          {ticket && metadata.printRequestId && (
-            <PrintFulfillment
-              key={ticketId}
-              ticketId={ticketId}
-              ticketStatus={ticket.status}
-              onDispatched={fetchTicket}
-              ticketCreatedAt={ticket.createdAt}
-              ticketUpdatedAt={ticket.updatedAt}
-              owner={owner}
-              details={
-                <div className="flex flex-wrap gap-3">
-                  {metadata.enrichedStory && (
-                    <Link href={`/stories/${metadata.enrichedStory.storyId}`} className="link">
-                      Open story
-                    </Link>
-                  )}
-                  {metadata.enrichedUser && (
-                    <Link href={`/users/${metadata.enrichedUser.userId}`} className="link">
-                      Open purchaser’s account
-                    </Link>
-                  )}
-                </div>
-              }
-            />
-          )}
+          {owner}
           {!metadata.printRequestId && metadata.legacyPrintDispatch && (
             <div className="rounded-lg bg-base-200 p-3 text-sm" role="status">
               {metadata.legacyPrintDispatch.status === 'sent'
@@ -911,19 +995,33 @@ export default function TicketDetailPage() {
   );
   const humanizedDaysUntilNotReceived = Math.max(daysUntilNotReceived, 1);
 
+  const breadcrumbs = (
+    <div className="breadcrumbs text-sm">
+      <ul>
+        <li>
+          <Link href="/tickets">Tickets</Link>
+        </li>
+        <li>{getFormattedTicketNumber(ticket.id)}</li>
+      </ul>
+    </div>
+  );
+  if (ticket.category === 'print_request' && ticket.metadata?.printRequestId) {
+    return (
+      <div className="min-h-screen bg-base-200">
+        <main className="container mx-auto p-4">
+          {breadcrumbs}
+          {renderPrintRequestMetadata(ticket.metadata)}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-base-200">
       <main className="container mx-auto p-4">
         {/* Header */}
         <div className="mb-6">
-          <div className="breadcrumbs text-sm">
-            <ul>
-              <li>
-                <Link href="/tickets">Tickets</Link>
-              </li>
-              <li>{getFormattedTicketNumber(ticket.id)}</li>
-            </ul>
-          </div>
+          {breadcrumbs}
           <h1 className="text-3xl font-bold text-base-content">{getDisplaySubject(ticket)}</h1>
         </div>
 
@@ -981,7 +1079,7 @@ export default function TicketDetailPage() {
                   />
                   <button
                     className="btn btn-primary"
-                    onClick={addComment}
+                    onClick={() => addComment()}
                     disabled={!newComment.trim() || isAddingComment}
                   >
                     {isAddingComment ? (

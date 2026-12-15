@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import TicketDetailPage from '@/app/tickets/[id]/page';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
 import { useParams, useRouter } from 'next/navigation';
@@ -30,6 +30,53 @@ describe('TicketDetailPage - User Email Link', () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+  });
+
+  it('uses the linked print workspace and posts a private note only as internal', async () => {
+    const id = '9dc26b78-f33a-48b4-92ee-47b7ad5a3f40';
+    const createdAt = '2026-12-15T10:00:00Z';
+    const fetchMock = jest.fn().mockImplementation(async (url: string) => {
+      const result =
+        url === '/api/admin/print'
+          ? {
+              data: {
+                title: 'Book title',
+                status: 'held',
+                provider: 'lulu',
+                copies: 1,
+                binding: 'paperback',
+                shippingAddress: { name: 'Reader' },
+                holdReason: 'Review changes',
+                proofVersion: 1,
+              },
+            }
+          : url.endsWith('/comments')
+            ? { id: 1, body: 'Review this', isInternal: true, createdAt }
+            : {
+                id,
+                category: 'print_request',
+                status: 'open',
+                priority: 'medium',
+                createdAt,
+                updatedAt: createdAt,
+                metadata: { printRequestId: id },
+              };
+      return { ok: true, json: async () => result };
+    });
+    global.fetch = fetchMock;
+    render(<TicketDetailPage />);
+    expect(await screen.findByRole('heading', { name: 'Book title' })).toBeVisible();
+    expect(screen.queryByText('Quick Actions')).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Ticket status' })).toHaveValue('open');
+    fireEvent.change(screen.getByLabelText('Ticket comment'), { target: { value: 'Review this' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add internal note' }));
+    expect(await screen.findByText('Internal note')).toBeVisible();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/tickets/' + id + '/comments',
+      expect.objectContaining({
+        body: JSON.stringify({ content: 'Review this', isInternal: true, authorName: 'Admin' }),
+      }),
+    );
   });
 
   it('renders a link to /users/{userId} on the customer email when userId is present', async () => {

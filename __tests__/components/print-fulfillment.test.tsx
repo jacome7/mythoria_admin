@@ -1070,6 +1070,9 @@ it('shows the current hold reason with correction controls and hides release', a
   render(<PrintFulfillment ticketId={ticketId} ticketStatus="in_progress" />);
 
   expect(await screen.findByText(/Customer reported a shipping issue/)).toBeInTheDocument();
+  const edit = screen.getByText('Edit address');
+  expect(edit.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(edit);
   expect(screen.getByRole('heading', { name: 'Correct shipping address' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Clear hold' })).toBeEnabled();
   expect(screen.queryByLabelText('Confirm total EUR')).not.toBeInTheDocument();
@@ -1110,8 +1113,81 @@ it('shows persisted Lulu shipment tracking on a resolved support ticket', async 
     'https://carrier.example/second',
   ]);
   expect(screen.getByRole('button', { name: 'Refresh order' })).toBeEnabled();
-  const history = screen.getByText('Details').closest('details');
+  const history = screen.getByRole('heading', { name: 'Activity' }).closest('section');
+  expect(screen.getByText('Delivery')).toHaveAttribute('aria-current', 'step');
   expect(history).toHaveTextContent('Lulu job created');
   expect(history).toHaveTextContent('Lulu line 1 changed to SHIPPED');
   expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
+});
+
+it('prioritizes unresolved feedback and confirms clearing a hold separately', async () => {
+  const order = {
+    ...manualOrder,
+    title: 'Example book',
+    proof: null,
+    status: 'held',
+    holdReason: 'Purchaser objection',
+    review: { status: 'staff_review', deadline: null },
+    reviewIssues: [
+      {
+        id: 'issue',
+        proofVersion: 3,
+        reason: 'Fix the cover',
+        reportedAt: '2026-11-25',
+        urgency: 'hold',
+      },
+    ],
+  };
+  fetchMock.mockImplementation(async (url) => json(url === '/api/admin/partners' ? [] : order));
+  render(
+    <PrintFulfillment
+      ticketId={ticketId}
+      ticketStatus="open"
+      description={'User requested print for story ID: ' + ticketId}
+      comments={[{ createdAt: '2026-11-26', content: 'Follow up', isInternal: true }]}
+    />,
+  );
+  expect(await screen.findByRole('heading', { name: 'Example book' })).toBeVisible();
+  expect(screen.queryByText(/User requested print/)).toBeNull();
+  expect(screen.getByText('Customer review')).toHaveAttribute('aria-current', 'step');
+  expect(screen.getByText(/Fix the cover/)).toBeVisible();
+  expect(screen.getByText(/Printer & fulfillment/).closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByText('Internal note').closest('li')).toHaveTextContent('Follow up');
+  expect(screen.getByRole('button', { name: 'Revise proof' })).toBeEnabled();
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    const count = fetchMock.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Clear hold' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(count);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Mark feedback reviewed' })),
+    );
+    expect(JSON.parse(fetchMock.mock.calls[count][1].body)).toEqual({
+      operation: 'resolveProofIssue',
+      ticketId,
+      issueId: 'issue',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(count + 1);
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+it('retries missing previews with a read only and keeps the available PDF', async () => {
+  fetchMock
+    .mockResolvedValueOnce(
+      json({ ...quotedOrder, proof: { ...quotedOrder.proof, coverUrl: null } }),
+    )
+    .mockResolvedValueOnce(json(quotedOrder));
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  expect(await screen.findByText(/cover PDF preview is unavailable/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Interior proof' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Cover proof' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry PDF previews' }));
+  expect(await screen.findByRole('link', { name: 'Cover proof' })).toBeVisible();
+  expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+    { operation: 'get', ticketId },
+    { operation: 'get', ticketId },
+  ]);
 });

@@ -76,6 +76,8 @@ interface PrintView {
   review?: {
     status: 'awaiting_response' | 'approved' | 'window_ended' | 'objection' | 'staff_review';
     deadline: string | null;
+    sentAt?: string | null;
+    approvedAt?: string | null;
     automaticLuluRelease?: boolean;
   };
   reviewIssues?: Array<{
@@ -102,8 +104,8 @@ interface PrintView {
     addedBlankPages?: number;
     coverDimensions?: { width: number; height: number };
     podPackageId?: string;
-    interiorUrl: string;
-    coverUrl: string;
+    interiorUrl: string | null;
+    coverUrl: string | null;
     sentAt: string | null;
     supplierValidated?: boolean;
     issues?: string[];
@@ -321,42 +323,147 @@ function luluTrackingUrls(vendor: PrintView['vendor']) {
   );
 }
 
-function StateHistory({
+interface WorkspaceProps {
+  controls?: ReactNode;
+  customer?: { id?: string | null; name?: string; email?: string; phone?: string };
+  description?: string;
+  comments?: { createdAt: string; content: string; isInternal?: boolean }[];
+  composer?: ReactNode;
+}
+
+function Activity({
   view,
-  ticketStatus,
   ticketCreatedAt,
-  ticketUpdatedAt,
-  children,
-}: {
-  view: PrintView;
-  ticketStatus: string;
+  comments = [],
+  composer,
+}: Pick<WorkspaceProps, 'comments' | 'composer'> & {
+  view: PrintView | null;
   ticketCreatedAt?: string;
-  ticketUpdatedAt?: string;
-  children?: ReactNode;
 }) {
   const events = [
     { at: ticketCreatedAt, label: 'Ticket created' },
     {
-      at: ticketUpdatedAt === ticketCreatedAt ? undefined : ticketUpdatedAt,
-      label: 'Ticket last updated',
+      at: view?.cancellationRequestedAt,
+      label: 'Cancellation requested',
     },
-    { at: view.proof?.sentAt, label: `Proof version ${view.proofVersion} emailed` },
+    { at: view?.cancellation?.at, label: 'Order canceled' },
+    ...(view?.reviewIssues ?? []).flatMap((issue) => [
+      {
+        at: issue.reportedAt,
+        label: 'Customer feedback · Proof ' + issue.proofVersion,
+        body: issue.resolvedAt ? issue.reason : undefined,
+      },
+      { at: issue.resolvedAt, label: 'Feedback reviewed · Proof ' + issue.proofVersion },
+    ]),
+    ...comments.map((comment) => ({
+      at: comment.createdAt,
+      label: comment.isInternal ? 'Internal note' : 'Ticket comment',
+      body: comment.content,
+    })),
+
+    { at: view?.review?.approvedAt, label: 'Purchaser approved proof ' + view?.proofVersion },
     {
-      at: view.proof?.layoutAccepted?.acceptedAt,
-      label: `Proof version ${view.proofVersion} layout accepted by ${view.proof?.layoutAccepted?.actor}`,
+      at: view?.proof?.sentAt ?? view?.review?.sentAt,
+      label: `Proof version ${view?.proofVersion} emailed`,
     },
-    { at: view.vendor?.createdAt, label: 'Lulu job created' },
-    ...(view.vendor?.lines?.map((line, index) => ({
+    {
+      at: view?.proof?.layoutAccepted?.acceptedAt,
+      label: `Proof version ${view?.proofVersion} layout accepted by ${view?.proof?.layoutAccepted?.actor}`,
+    },
+    { at: view?.vendor?.createdAt, label: 'Lulu job created' },
+    ...(view?.vendor?.lines?.map((line, index) => ({
       at: line.status?.changed,
       label: `Lulu line ${index + 1} changed to ${line.status?.name}`,
     })) ?? []),
   ]
-    .flatMap(({ at, label }) => {
+    .flatMap((event) => {
+      const { at, label } = event;
+      const body = 'body' in event ? event.body : undefined;
       const formatted = formatAdminDateTime(at);
-      return at && formatted ? [{ at, formatted, label }] : [];
+      return at && formatted ? [{ at, formatted, label, body }] : [];
     })
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 
+  return (
+    <section className="space-y-4 rounded-box bg-base-100 p-5" id="ticket-comments">
+      <h2 className="text-lg font-semibold">Activity</h2>
+      {composer}
+      <ol className="ml-1 border-l border-base-300">
+        {events.map(({ at, formatted, label, body }, index) => (
+          <li className="relative pl-5 pb-4 last:pb-0" key={at + label + index}>
+            <span className="absolute -left-1 top-1.5 size-2 rounded-full bg-primary" />
+            <div className="flex flex-wrap justify-between gap-1">
+              <strong>{label}</strong>
+              <time className="text-xs text-base-content/70" dateTime={at}>
+                {formatted}
+              </time>
+            </div>
+            {typeof body === 'string' && <p className="mt-1 whitespace-pre-wrap">{body}</p>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function OrderProgress({ view }: { view: PrintView }) {
+  const vendor = view.vendor?.status?.toUpperCase();
+  const supplier = Boolean(
+    view.vendor?.id ||
+    vendor ||
+    [
+      'submitting',
+      'submitted',
+      'uncertain',
+      'manual_dispatching',
+      'manual_uncertain',
+      'manual_sent',
+    ].includes(view.status),
+  );
+  const current =
+    vendor === 'SHIPPED' || vendor === 'DELIVERED'
+      ? 3
+      : supplier
+        ? 2
+        : view.proof?.sentAt ||
+            view.review?.sentAt ||
+            view.reviewIssues?.some(
+              (issue) =>
+                issue.proofVersion === view.proofVersion && issue.urgency !== 'stale_version',
+            ) ||
+            (view.status === 'proof_ready' && (view.adminOrder || view.proofOnly))
+          ? 1
+          : 0;
+  if (view.status === 'cancelled') return null;
+  return (
+    <ol aria-label="Order progress" className="grid grid-cols-4 gap-1 sm:gap-3">
+      {[
+        'Proof preparation',
+        view.adminOrder || view.proofOnly ? 'Staff review' : 'Customer review',
+        'Printer',
+        'Delivery',
+      ].map((step, index) => (
+        <li
+          key={step}
+          aria-current={current === index ? 'step' : undefined}
+          className={`border-t-4 pt-2 text-xs sm:text-sm ${current === index ? 'border-primary font-bold' : current > index ? 'border-primary/40' : 'border-base-content/15 text-base-content/65'}`}
+        >
+          {step}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function OrderDetails({
+  view,
+  ticketStatus,
+  children,
+}: {
+  view: PrintView;
+  ticketStatus: string;
+  children?: ReactNode;
+}) {
   return (
     <details className="rounded-lg border border-base-300 p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Details</summary>
@@ -422,15 +529,6 @@ function StateHistory({
             </p>
           )}
         </>
-      )}
-      {events.length > 0 && (
-        <ol className="mt-2 list-disc space-y-1 pl-5">
-          {events.map(({ at, formatted, label }) => (
-            <li key={label}>
-              {label} <time dateTime={at}>{formatted}</time>
-            </li>
-          ))}
-        </ol>
       )}
     </details>
   );
@@ -1100,6 +1198,7 @@ function ProofLayout({
       ),
     ),
   );
+  const interiorUrl = proof.interiorUrl;
   const proofIdentity = proof.proofIdentity;
   const canAccept =
     editable &&
@@ -1111,6 +1210,29 @@ function ProofLayout({
   const canRecheck = editable && proofIdentity && proof.canRecheckLayout;
   return (
     <section className="space-y-2" aria-label="Current proof">
+      {(!proof.interiorUrl || !proof.coverUrl) && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-lg bg-warning/15 p-3"
+        >
+          <p>
+            {!proof.interiorUrl && !proof.coverUrl
+              ? 'Both PDF previews are unavailable.'
+              : !proof.interiorUrl
+                ? 'The interior PDF preview is unavailable.'
+                : 'The cover PDF preview is unavailable.'}{' '}
+            Review both files before releasing the order.
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => void run('get')}
+          >
+            Retry PDF previews
+          </button>
+        </div>
+      )}
       {orderedFindings.length > 0 && (
         <ul className="list-disc space-y-1 pl-5">
           {orderedFindings.map((finding, index) => (
@@ -1136,12 +1258,12 @@ function ProofLayout({
         <p>An image is below 300 PPI.</p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        {proof.interiorUrl &&
+        {interiorUrl &&
           interiorPages.map((page) => (
             <a
               key={page}
               className="link"
-              href={`${proof.interiorUrl.split('#')[0]}#page=${page}`}
+              href={`${interiorUrl.split('#')[0]}#page=${page}`}
               target="_blank"
               rel="noreferrer"
             >
@@ -1185,8 +1307,8 @@ function ProofLayout({
         )}
       </div>
       <div className="flex flex-wrap gap-3">
-        {proof.interiorUrl && (
-          <a className="link" href={proof.interiorUrl} target="_blank" rel="noreferrer">
+        {interiorUrl && (
+          <a className="link" href={interiorUrl} target="_blank" rel="noreferrer">
             Interior proof
           </a>
         )}
@@ -1205,18 +1327,21 @@ export function PrintFulfillment({
   ticketId,
   ticketStatus,
   ticketCreatedAt,
-  ticketUpdatedAt,
+  controls,
+  customer,
+  description,
+  comments,
+  composer,
   owner,
   details,
 }: {
   ticketId: string;
   ticketStatus: string;
   ticketCreatedAt?: string;
-  ticketUpdatedAt?: string;
   owner?: ReactNode;
   details?: ReactNode;
   onDispatched?: () => void;
-}) {
+} & WorkspaceProps) {
   const [view, setView] = useState<PrintView | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1448,709 +1573,843 @@ export function PrintFulfillment({
   const luluSubmissionUnconfirmed = status !== 'submitted' || !hasVendor;
   const trackingUrls = luluTrackingUrls(view?.vendor ?? null);
   const reservationId = view?.vendor?.reservationId;
+  const pendingFeedback = view?.reviewIssues?.some((issue) => !issue.resolvedAt);
+  const attention = onHold || pendingFeedback || orderState?.group === 'needs_attention';
+  const showDescription =
+    description &&
+    !/^User requested print for story ID:\s*[a-f0-9-]{36}\.?$/i.test(description.trim());
   return (
-    <div className="card bg-base-100 shadow-sm">
-      <div className="card-body">
-        {message && <p role="alert">{message}</p>}
-        {!view &&
-          (message ? (
-            <button
-              type="button"
-              className="btn btn-sm self-start"
-              disabled={busy}
-              onClick={() => void run('get')}
-            >
-              Retry loading order
-            </button>
-          ) : (
-            <p role="status">Loading print order…</p>
-          ))}
+    <div className="space-y-5 text-sm wrap-anywhere">
+      <header className="space-y-2">
+        <h1 className="text-2xl sm:text-3xl font-bold">{view?.title || 'Print order'}</h1>
         {view && (
-          <>
-            <h4 className="text-xl font-semibold">{view.title || 'Print order'}</h4>
-            <p>
-              {view.printRequestId && `Order #${view.printRequestId.slice(0, 8).toUpperCase()} · `}
-              {view.copies} {view.copies === 1 ? 'copy' : 'copies'} · {view.binding}
-              {view.squareEdition ? ' · Square (8.5 × 8.5 in)' : ' · A5'}
-              {' · '}
-              {fasterDelivery ? 'Faster delivery · Lulu Ground' : 'Normal delivery'}
-              {fasterDelivery && typeof view.fasterDeliveryCents === 'number'
-                ? ` · €${(view.fasterDeliveryCents / 100).toFixed(2)} per order`
-                : fasterDelivery &&
-                  !!view.fasterDeliveryCredits &&
-                  ` · ${view.fasterDeliveryCredits} legacy ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
-            </p>
-            {view.payment && (
-              <p>
-                Order total {eur(view.payment.priceCents)} · Balance {eur(view.payment.walletCents)}{' '}
-                · Stripe {eur(view.payment.stripeCents)}
-              </p>
-            )}
-            <p>
-              Printer {view.provider === 'lulu' ? 'Lulu' : (view.partner?.name ?? 'To be assigned')}
-              {view.proofOnly ? ' · Staff proof' : view.adminOrder ? ' · Admin print order' : ''}
-            </p>
-            {orderState && (
-              <p className="font-semibold" role="status">
-                {canReviewLayout ? 'Review the current proof layout' : orderState.label}
-              </p>
-            )}
-            {activeOperation === 'fixLayout' || status === 'pending' || status === 'preparing' ? (
-              <p role="status">Preparing and checking the proof files…</p>
-            ) : activeOperation === 'acceptLayout' ? (
-              <p role="status">Recording layout acceptance…</p>
-            ) : activeOperation === 'recheckLayout' ? (
-              <p role="status">Rechecking the current proof…</p>
-            ) : activeOperation === 'sendPrinter' ? (
-              <p role="status">Sending the print request…</p>
-            ) : null}
-            {editable && luluSelectionBlock && <p>{luluSelectionBlock}</p>}
-            {view.cancellationRequestedAt && !view.cancellation && (
-              <p className="alert alert-warning">
-                The purchaser requested cancellation on{' '}
-                {new Date(view.cancellationRequestedAt).toLocaleString()}. Dispatch is paused.
-              </p>
-            )}
-            {view.cancellation && (
-              <div className="space-y-1 rounded-box bg-base-200 p-3 wrap-anywhere">
-                <p>
-                  Canceled by {view.cancellation.actor} on{' '}
-                  {new Date(view.cancellation.at).toLocaleString()}
-                </p>
-                <p>{view.cancellation.reason}</p>
-                {view.cancellation.creditsReturned > 0 && (
-                  <p>{view.cancellation.creditsReturned} legacy credits returned.</p>
-                )}
-                {view.cancellation.walletCentsReturned > 0 && (
-                  <p>
-                    €{(view.cancellation.walletCentsReturned / 100).toFixed(2)} returned to wallet.
-                  </p>
-                )}
-                {Boolean(view.cancellationRefund?.externalCentsReturned) && (
-                  <p>
-                    €{((view.cancellationRefund?.externalCentsReturned ?? 0) / 100).toFixed(2)}{' '}
-                    refunded to the original payment method.
-                  </p>
-                )}
-                {view.cancellationRefund?.externalStatus === 'pending' && (
-                  <p>The payment provider refund is pending.</p>
-                )}
-                {view.cancellationRefund?.externalStatus === 'review' && (
-                  <p>Review the outstanding refund in Direct payments.</p>
-                )}
-                {!view.cancellation.notifyPurchaser && <p>No customer charge to refund.</p>}
-              </div>
-            )}
-            {view.review && !skipInboxCheck && (
-              <p>
-                Customer proof review ·{' '}
-                {
-                  {
-                    awaiting_response: 'Waiting for the purchaser',
-                    approved: 'Approved by the purchaser',
-                    window_ended: 'Review window ended',
-                    objection: 'Problem reported',
-                    staff_review: 'Staff review required',
-                  }[view.review.status]
-                }
-                {view.review.deadline &&
-                  ` · Deadline ${new Date(view.review.deadline).toLocaleString()}`}
-              </p>
-            )}
-            {needsFreshReview && (
-              <p>Revise the proof to start a purchaser review period before release.</p>
-            )}
-            {view.proof && (
-              <ProofLayout
-                proof={view.proof}
-                proofVersion={view.proofVersion}
-                editable={editable && !onHold}
-                busy={busy}
-                run={run}
-              />
-            )}
-            {owner}
-            {view.reviewIssues?.map((issue) => (
-              <div key={issue.id} className={issue.resolvedAt ? 'alert' : 'alert alert-warning'}>
-                <p>
-                  <strong>
-                    {issue.urgency === 'urgent_review'
-                      ? 'Contact the printer promptly'
-                      : 'Review purchaser feedback'}
-                  </strong>
-                  {' · Proof '}
-                  {issue.proofVersion}
-                  {' · '}
-                  {new Date(issue.reportedAt).toLocaleString()}
-                  <br />
-                  {issue.reason}
-                </p>
-                {issue.resolvedAt ? (
-                  <span>Reviewed {new Date(issue.resolvedAt).toLocaleString()}</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busy}
-                    onClick={() => void run('resolveProofIssue', { issueId: issue.id })}
-                  >
-                    Mark feedback reviewed
-                  </button>
-                )}
-              </div>
-            ))}
-            <div className="space-y-1">
-              <h4 className="font-semibold">Shipping address for this order</h4>
-              {view.purchaserEmail && (
-                <p className="text-sm">Purchaser and proof recipient: {view.purchaserEmail}</p>
-              )}
-              <address className="not-italic text-sm">
-                <div>{view.shippingAddress.name}</div>
-                <div>{view.shippingAddress.street1}</div>
-                {view.shippingAddress.street2 && <div>{view.shippingAddress.street2}</div>}
-                <div>
-                  {[
-                    view.shippingAddress.postcode,
-                    view.shippingAddress.city,
-                    view.shippingAddress.state_code,
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                </div>
-                <div>{view.shippingAddress.country_code}</div>
-                {view.shippingAddress.phone_number && (
-                  <div>{view.shippingAddress.phone_number}</div>
-                )}
-                <div>{view.shippingAddress.email}</div>
-              </address>
-            </div>
-            {view.holdReason && <p>Hold reason — {view.holdReason}</p>}
-            {view.holdReason && editable && (
-              <ShippingCorrection
-                key={`${view.proofVersion}-${view.shippingAddress.street1}`}
-                address={view.shippingAddress}
-                provider={view.provider === 'lulu' ? 'lulu' : 'manual'}
-                suggested={view.addressReview?.suggested}
-                taxIdPresent={view.taxIdPresent}
-                busy={busy}
-                proofOnly={view.proofOnly}
-                submit={(shippingAddress) =>
-                  void run('correctShipping', {
-                    customerConfirmed: true,
-                    expectedProofVersion: view.proofVersion,
-                    shippingAddress,
-                  })
-                }
-              />
-            )}
-            {view.squareEdition && !view.proofOnly && view.status === 'held' && editable && (
-              <form
-                key={view.squareEdition.revision}
-                className="space-y-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run('correctSquareEdition', {
-                    expectedRevision: view.squareEdition?.revision,
-                    correctedRevision: correctedRevision.trim(),
-                    reason: correctionReason.trim(),
-                  });
-                }}
+          <p>
+            {view.printRequestId && `Order #${view.printRequestId.slice(0, 8).toUpperCase()} · `}
+            {view.copies} {view.copies === 1 ? 'copy' : 'copies'} · {view.binding}
+            {view.squareEdition ? ' · Square (8.5 × 8.5 in)' : ' · A5'}
+            {' · '}
+            {fasterDelivery ? 'Faster delivery · Lulu Ground' : 'Normal delivery'}
+            {fasterDelivery && typeof view.fasterDeliveryCents === 'number'
+              ? ` · €${(view.fasterDeliveryCents / 100).toFixed(2)} per order`
+              : fasterDelivery &&
+                !!view.fasterDeliveryCredits &&
+                ` · ${view.fasterDeliveryCredits} legacy ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-3 items-center">
+          {controls}
+          <div className="sm:ml-auto">{owner}</div>
+        </div>
+        {showDescription && <p className="whitespace-pre-wrap">{description}</p>}
+      </header>
+      {message && (
+        <p role="alert" className="alert alert-error">
+          {message}
+        </p>
+      )}
+      {!view &&
+        (message ? (
+          <button
+            type="button"
+            className="btn btn-sm self-start"
+            disabled={busy}
+            onClick={() => void run('get')}
+          >
+            Retry loading order
+          </button>
+        ) : (
+          <p role="status">Loading print order…</p>
+        ))}
+
+      {view && <OrderProgress view={view} />}
+      <div className="grid gap-5 lg:grid-cols-3 items-start">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
+          {view && (
+            <>
+              <section
+                className={`space-y-4 rounded-box bg-base-100 p-4 sm:p-6 border ${attention ? 'border-warning' : 'border-base-300'}`}
               >
-                <h4 className="font-semibold">Bind published correction</h4>
-                <p>The order stays on hold. Clearing it queues a replacement proof and quote.</p>
-                <label className="block">
-                  Published revision ID
-                  <input
-                    className="input input-bordered input-sm w-full"
-                    required
-                    value={correctedRevision}
-                    onChange={(event) => setCorrectedRevision(event.target.value)}
-                  />
-                </label>
-                <label className="block">
-                  Reason for revision
-                  <input
-                    className="input input-bordered input-sm w-full"
-                    required
-                    maxLength={500}
-                    value={correctionReason}
-                    onChange={(event) => setCorrectionReason(event.target.value)}
-                  />
-                </label>
-                <button
-                  className="btn btn-sm"
-                  type="submit"
-                  disabled={busy || !correctedRevision.trim() || !correctionReason.trim()}
-                >
-                  Bind corrected edition
-                </button>
-              </form>
-            )}
-            {canAssignPrinter && view.provider === 'manual' && !fasterDelivery && (
-              <ManualPrint
-                key={JSON.stringify([
-                  view.proofVersion,
-                  view.proof?.proofIdentity,
-                  view.partner,
-                  view.shippingAddress,
-                ])}
-                view={view}
-                ticketId={ticketId}
-                ready={Boolean(ready)}
-                reviewPending={Boolean(reviewPending)}
-                urgentReleaseAvailable={Boolean(urgentReleaseAvailable)}
-                busy={busy}
-                run={run}
-              />
-            )}
-            {quote && (
-              <LuluShippingChoices
-                quote={quote}
-                busy={busy}
-                select={
-                  canManageLuluShipping && !fasterDelivery
-                    ? (shippingLevel) =>
-                        void run('selectShipping', {
-                          shippingLevel,
-                          confirmationId: quote.confirmationId,
-                          proofVersion: view.proofVersion,
-                        })
-                    : undefined
-                }
-                refresh={
-                  canManageLuluShipping
-                    ? () =>
-                        void run('refreshShipping', {
-                          confirmationId: quote.confirmationId,
-                          proofVersion: view.proofVersion,
-                        })
-                    : undefined
-                }
-              />
-            )}
-            {view.provider === 'lulu' && view.vendor?.id && (
-              <div className="space-y-2 rounded-lg border border-base-300 p-3 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">
-                    Lulu order {view.vendor.id}: {view.vendor.status}
-                  </span>
-                  {view.vendor.environment && (
-                    <span className="badge badge-outline badge-sm">{view.vendor.environment}</span>
-                  )}
-                  {view.vendor.orderId != null && (
-                    <span className="text-xs text-base-content/70">
-                      Order #{String(view.vendor.orderId)}
+                <div className="space-y-2" role="status">
+                  {attention && (
+                    <span className="badge badge-warning">
+                      {onHold ? 'On hold' : 'Needs attention'}
                     </span>
                   )}
+                  <h2 className="text-xl font-semibold">
+                    {canReviewLayout ? 'Review the current proof layout' : orderState?.label}
+                  </h2>
+                  {view.holdReason && <p>{view.holdReason}</p>}
+                  {view.lastError &&
+                    view.lastError !== view.holdReason &&
+                    view.status !== 'cancelled' && <p className="text-error">{view.lastError}</p>}
                 </div>
-                {view.vendor.costs && (
-                  <p className="text-xs text-base-content/70">
-                    Actual Lulu cost: {view.vendor.costs.currency}{' '}
-                    {view.vendor.costs.total ?? view.vendor.costs.amountExclTax ?? '—'}
-                    {view.vendor.costs.amountExclTax &&
-                      ` (excl. tax: ${view.vendor.costs.amountExclTax})`}
-                    {quote ? ` · Quoted EUR ${quote.totalEur}` : ''}
+                {activeOperation === 'fixLayout' ||
+                status === 'pending' ||
+                status === 'preparing' ? (
+                  <p role="status">Preparing and checking the proof files…</p>
+                ) : activeOperation === 'acceptLayout' ? (
+                  <p role="status">Recording layout acceptance…</p>
+                ) : activeOperation === 'recheckLayout' ? (
+                  <p role="status">Rechecking the current proof…</p>
+                ) : activeOperation === 'sendPrinter' ? (
+                  <p role="status">Sending the print request…</p>
+                ) : null}
+                {editable && luluSelectionBlock && <p>{luluSelectionBlock}</p>}
+                {view.cancellationRequestedAt && !view.cancellation && (
+                  <p className="alert alert-warning">
+                    The purchaser requested cancellation on{' '}
+                    {new Date(view.cancellationRequestedAt).toLocaleString()}. Dispatch is paused.
                   </p>
                 )}
-                {needsSupplierFollowUp ? (
-                  <div className="space-y-1">
-                    <h4 className="font-semibold">
-                      {isCanceled ? 'Cancellation follow-up' : 'Supplier failure follow-up'}
-                    </h4>
+                {view.cancellation && (
+                  <div className="space-y-1 rounded-box bg-base-200 p-3 wrap-anywhere">
                     <p>
-                      Verify the supplier outcome and any payment or supplier credit in Lulu. Record
-                      any customer refund or replacement separately in the{' '}
-                      <a href="#ticket-comments" className="link">
-                        ticket comments
-                      </a>
-                      .
+                      Canceled by {view.cancellation.actor} on{' '}
+                      {new Date(view.cancellation.at).toLocaleString()}
                     </p>
+                    <p>{view.cancellation.reason}</p>
+                    {view.cancellation.creditsReturned > 0 && (
+                      <p>{view.cancellation.creditsReturned} legacy credits returned.</p>
+                    )}
+                    {view.cancellation.walletCentsReturned > 0 && (
+                      <p>
+                        €{(view.cancellation.walletCentsReturned / 100).toFixed(2)} returned to
+                        wallet.
+                      </p>
+                    )}
+                    {Boolean(view.cancellationRefund?.externalCentsReturned) && (
+                      <p>
+                        €{((view.cancellationRefund?.externalCentsReturned ?? 0) / 100).toFixed(2)}{' '}
+                        refunded to the original payment method.
+                      </p>
+                    )}
+                    {view.cancellationRefund?.externalStatus === 'pending' && (
+                      <p>The payment provider refund is pending.</p>
+                    )}
+                    {view.cancellationRefund?.externalStatus === 'review' && (
+                      <p>Review the outstanding refund in Direct payments.</p>
+                    )}
+                    {!view.cancellation.notifyPurchaser && <p>No customer charge to refund.</p>}
                   </div>
-                ) : vendorStatusUpper === 'PAYMENT_FAILED' ||
-                  (isUnpaid && orderState?.group === 'needs_attention') ? (
-                  <p className="text-warning">
-                    Check this existing job and its payment in the Lulu Developer Portal. If Auto
-                    Pay failed, resolve the payment there. Refresh the order after taking action.
-                  </p>
-                ) : isUnpaid ? (
-                  <p>Waiting for Lulu to process payment.</p>
-                ) : isProductionDelayed ? (
-                  <p>Lulu is waiting to start production. Cancellation is still available.</p>
-                ) : null}
-                {trackingUrls.length > 0 ? (
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <span>Tracking:</span>
-                    {trackingUrls.map((url, idx) => (
-                      <a
-                        key={url}
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="link link-primary"
-                      >
-                        Shipment link {idx + 1}
-                      </a>
-                    ))}
-                  </div>
-                ) : !isUnpaid && !needsSupplierFollowUp ? (
-                  <p className="text-xs text-base-content/70">Tracking is currently unavailable.</p>
-                ) : null}
-                {view.vendor.lines?.map((line, index) => {
-                  const carrier =
-                    line.carrier_name ?? line.status?.messages?.carrier_name ?? line.carrier;
-                  const trackingId = line.tracking_id ?? line.status?.messages?.tracking_id;
-                  if (!carrier && !trackingId && !line.status?.name) return null;
-                  return (
-                    <p
-                      key={line.id ?? line.external_id ?? index}
-                      className="text-xs text-base-content/70"
-                    >
-                      Line {index + 1}: {line.status?.name ?? view.vendor?.status}
-                      {carrier ? ` · ${carrier}` : ''}
-                      {trackingId ? ` · #${trackingId}` : ''}
-                    </p>
-                  );
-                })}
-                {!closed &&
-                  status === 'submitted' &&
-                  view.vendor.cancelable &&
-                  !needsSupplierFollowUp && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <input
-                        className="input input-bordered input-xs"
-                        aria-label="Cancellation reason"
-                        placeholder="Reason to cancel Lulu job"
-                        maxLength={500}
-                        value={cancelReason}
-                        onChange={(event) => setCancelReason(event.target.value)}
-                      />
+                )}
+                {view.reviewIssues
+                  ?.filter((issue) => !issue.resolvedAt)
+                  .map((issue) => (
+                    <div key={issue.id} className="space-y-3 rounded-lg bg-warning/15 p-4">
+                      <p className="whitespace-pre-wrap">
+                        <strong>
+                          {issue.urgency === 'urgent_review'
+                            ? 'Contact the printer promptly'
+                            : 'Review purchaser feedback'}
+                        </strong>
+                        {' · Proof '}
+                        {issue.proofVersion}
+                        {' · '}
+                        {formatAdminDateTime(issue.reportedAt)}
+                        <br />
+                        {issue.reason}
+                      </p>
                       <button
                         type="button"
-                        className="btn btn-error btn-xs"
-                        disabled={busy || !cancelReason.trim()}
-                        onClick={() => void run('cancel', { reason: cancelReason.trim() })}
+                        className="btn btn-primary btn-sm"
+                        disabled={busy}
+                        onClick={() => void run('resolveProofIssue', { issueId: issue.id })}
                       >
-                        Cancel Lulu job
+                        Mark feedback reviewed
                       </button>
+                      <p className="text-xs">
+                        Acknowledges this report only. The order and proof approval stay unchanged.
+                      </p>
                     </div>
-                  )}
-              </div>
-            )}
-            {mayReconcileLulu && (
-              <div className="space-y-2">
-                {luluSubmissionUnconfirmed && (
+                  ))}
+                {view.review && !skipInboxCheck && (
                   <p>
-                    Lulu submission is unconfirmed. Reconcile the order with Lulu before you retry
-                    or arrange another shipment.
+                    Customer proof review ·{' '}
+                    {
+                      {
+                        awaiting_response: 'Waiting for the purchaser',
+                        approved: 'Approved by the purchaser',
+                        window_ended: 'Review window ended',
+                        objection: 'Problem reported',
+                        staff_review: 'Staff review required',
+                      }[view.review.status]
+                    }
+                    {view.review.deadline &&
+                      ` · Deadline ${formatAdminDateTime(view.review.deadline)}`}
                   </p>
                 )}
-                <button
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() => void run('reconcile')}
-                >
-                  {luluSubmissionUnconfirmed ? 'Reconcile with Lulu' : 'Refresh order'}
-                </button>
-              </div>
-            )}
-            {(status === 'manual_dispatching' || status === 'manual_uncertain') && (
-              <div className="space-y-2">
-                <p>
-                  {status === 'manual_dispatching'
-                    ? 'Waiting for the printer email outcome.'
-                    : 'Printer email delivery is uncertain. Check the delivery record and confirm with the printer before retrying.'}
-                </p>
-                {reservationId && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busy}
-                    onClick={() => void run('verifyPrinter', { reservationId })}
-                  >
-                    Verify printer email
-                  </button>
+                {needsFreshReview && (
+                  <p>Revise the proof to start a purchaser review period before release.</p>
                 )}
-                {status === 'manual_uncertain' && !closed && reservationId && (
-                  <div className="space-y-2">
-                    <label className="flex gap-2">
-                      <input
-                        type="checkbox"
-                        checked={verifiedNotSent}
-                        onChange={(event) => setVerifiedNotSent(event.target.checked)}
-                      />
-                      I verified that this request was never sent to the printer.
-                    </label>
-                    {verifiedNotSent && (
-                      <>
-                        <label className="block">
-                          Verification evidence
-                          <textarea
-                            className="textarea textarea-bordered w-full"
-                            required
-                            maxLength={500}
-                            value={retryReason}
-                            onChange={(event) => setRetryReason(event.target.value)}
-                          />
-                        </label>
+                {view.proof && (
+                  <ProofLayout
+                    proof={view.proof}
+                    proofVersion={view.proofVersion}
+                    editable={editable && !onHold}
+                    busy={busy}
+                    run={run}
+                  />
+                )}
+                {editable && (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {(!view.squareEdition || needsFreshReview) &&
+                        (!fasterDelivery || view.provider === 'lulu') && (
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              className={
+                                needsFreshReview ||
+                                (onHold &&
+                                  !pendingFeedback &&
+                                  view.reviewIssues?.some(
+                                    (issue) => issue.proofVersion === view.proofVersion,
+                                  ))
+                                  ? 'btn btn-primary btn-sm'
+                                  : 'btn btn-sm'
+                              }
+                              disabled={busy}
+                              aria-describedby="revise-proof-description"
+                              onClick={() =>
+                                void run('revise', { proofVersion: view.proofVersion })
+                              }
+                            >
+                              Revise proof
+                            </button>
+                            <p id="revise-proof-description" className="text-sm">
+                              Creates a new proof version.
+                            </p>
+                          </div>
+                        )}
+                      {mayPrepare && (
                         <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy || !retryReason.trim()}
-                          onClick={() =>
-                            void run('retryPrinter', {
-                              reservationId,
-                              verifiedNotSent: true,
-                              reason: retryReason.trim(),
-                            })
+                          className="btn btn-primary btn-sm"
+                          disabled={
+                            busy || (view.provider === 'lulu' && Boolean(luluSelectionBlock))
                           }
+                          onClick={() => void run('prepare', { runImmediately: true })}
                         >
-                          Return to manual release
+                          {view.provider === 'lulu' ? 'Prepare proof and quote' : 'Prepare proof'}
                         </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-            {status === 'manual_sent' && (
-              <p>
-                The proof was sent to the printer. Confirm production and delivery with the printer
-                and record the outcome in the{' '}
-                <a href="#ticket-comments" className="link">
-                  ticket comments
-                </a>
-                .
-              </p>
-            )}
-            {editable && (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  {(!fasterDelivery || view.provider !== 'lulu') && (
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy || Boolean(luluSelectionBlock)}
-                      onClick={() => void run('select', { provider: 'lulu' })}
-                    >
-                      {view.squareEdition ? 'Prepare for Lulu' : 'Select Lulu'}
-                    </button>
-                  )}
-                  {!fasterDelivery && (
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => void run('select', { provider: 'manual' })}
-                    >
-                      {view.squareEdition ? 'Prepare for manual printer' : 'Select manual'}
-                    </button>
-                  )}
-                  {(!view.squareEdition || needsFreshReview) &&
-                    (!fasterDelivery || view.provider === 'lulu') && (
-                      <div className="space-y-1">
+                      )}
+                    </div>
+                    {onHold ? (
+                      <div className="space-y-2">
+                        <p>
+                          Resolve the hold reason, then clear the hold to resume preparation or
+                          review.
+                        </p>
                         <button
-                          type="button"
                           className="btn btn-sm"
                           disabled={busy}
-                          aria-describedby="revise-proof-description"
-                          onClick={() => void run('revise', { proofVersion: view.proofVersion })}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Clear this hold and resume preparation or review? This does not record purchaser approval.',
+                              )
+                            )
+                              void run('clear');
+                          }}
                         >
-                          Revise proof
+                          Clear hold
                         </button>
-                        <p id="revise-proof-description" className="text-sm">
-                          Creates a new proof version.
-                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          className="input input-bordered input-sm"
+                          aria-label="Reason for hold"
+                          placeholder="Reason for hold"
+                          maxLength={500}
+                          value={reason}
+                          onChange={(event) => setReason(event.target.value)}
+                        />
+                        <button
+                          className="btn btn-sm"
+                          disabled={busy || !reason.trim()}
+                          onClick={() => void run('hold', { reason: reason.trim() })}
+                        >
+                          Put on hold
+                        </button>
                       </div>
                     )}
-                  {mayPrepare && (
+                  </>
+                )}
+                {view.squareEdition && !view.proofOnly && view.status === 'held' && editable && (
+                  <form
+                    key={view.squareEdition.revision}
+                    className="space-y-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void run('correctSquareEdition', {
+                        expectedRevision: view.squareEdition?.revision,
+                        correctedRevision: correctedRevision.trim(),
+                        reason: correctionReason.trim(),
+                      });
+                    }}
+                  >
+                    <h4 className="font-semibold">Bind published correction</h4>
+                    <p>
+                      The order stays on hold. Clearing it queues a replacement proof and quote.
+                    </p>
+                    <label className="block">
+                      Published revision ID
+                      <input
+                        className="input input-bordered input-sm w-full"
+                        required
+                        value={correctedRevision}
+                        onChange={(event) => setCorrectedRevision(event.target.value)}
+                      />
+                    </label>
+                    <label className="block">
+                      Reason for revision
+                      <input
+                        className="input input-bordered input-sm w-full"
+                        required
+                        maxLength={500}
+                        value={correctionReason}
+                        onChange={(event) => setCorrectionReason(event.target.value)}
+                      />
+                    </label>
                     <button
                       className="btn btn-sm"
-                      disabled={busy || (view.provider === 'lulu' && Boolean(luluSelectionBlock))}
-                      onClick={() => void run('prepare', { runImmediately: true })}
+                      type="submit"
+                      disabled={busy || !correctedRevision.trim() || !correctionReason.trim()}
                     >
-                      {view.provider === 'lulu' ? 'Prepare proof and quote' : 'Prepare proof'}
+                      Bind corrected edition
                     </button>
-                  )}
-                </div>
-                {onHold ? (
+                  </form>
+                )}
+
+                {canAssignPrinter && (
+                  <details
+                    open={
+                      !onHold &&
+                      (Boolean(ready || reviewPending) || status === 'preparing' || fasterDelivery)
+                    }
+                    className="space-y-3 border-t border-base-300 pt-3"
+                  >
+                    <summary className="cursor-pointer font-semibold">
+                      Printer &amp; fulfillment
+                    </summary>
+                    {editable && (
+                      <div className="flex flex-wrap gap-2">
+                        {(!fasterDelivery || view.provider !== 'lulu') && (
+                          <button
+                            className="btn btn-sm"
+                            disabled={busy || Boolean(luluSelectionBlock)}
+                            onClick={() => void run('select', { provider: 'lulu' })}
+                          >
+                            {view.squareEdition ? 'Prepare for Lulu' : 'Select Lulu'}
+                          </button>
+                        )}
+                        {!fasterDelivery && (
+                          <button
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => void run('select', { provider: 'manual' })}
+                          >
+                            {view.squareEdition ? 'Prepare for manual printer' : 'Select manual'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {canAssignPrinter && view.provider === 'manual' && !fasterDelivery && (
+                      <ManualPrint
+                        key={JSON.stringify([
+                          view.proofVersion,
+                          view.proof?.proofIdentity,
+                          view.partner,
+                          view.shippingAddress,
+                        ])}
+                        view={view}
+                        ticketId={ticketId}
+                        ready={Boolean(ready)}
+                        reviewPending={Boolean(reviewPending)}
+                        urgentReleaseAvailable={Boolean(urgentReleaseAvailable)}
+                        busy={busy}
+                        run={run}
+                      />
+                    )}
+                  </details>
+                )}
+                {quote && (
+                  <LuluShippingChoices
+                    quote={quote}
+                    busy={busy}
+                    select={
+                      canManageLuluShipping && !fasterDelivery
+                        ? (shippingLevel) =>
+                            void run('selectShipping', {
+                              shippingLevel,
+                              confirmationId: quote.confirmationId,
+                              proofVersion: view.proofVersion,
+                            })
+                        : undefined
+                    }
+                    refresh={
+                      canManageLuluShipping
+                        ? () =>
+                            void run('refreshShipping', {
+                              confirmationId: quote.confirmationId,
+                              proofVersion: view.proofVersion,
+                            })
+                        : undefined
+                    }
+                  />
+                )}
+                {view.provider === 'lulu' && view.vendor?.id && (
+                  <div className="space-y-2 rounded-lg border border-base-300 p-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">
+                        Lulu order {view.vendor.id}: {view.vendor.status}
+                      </span>
+                      {view.vendor.environment && (
+                        <span className="badge badge-outline badge-sm">
+                          {view.vendor.environment}
+                        </span>
+                      )}
+                      {view.vendor.orderId != null && (
+                        <span className="text-xs text-base-content/70">
+                          Order #{String(view.vendor.orderId)}
+                        </span>
+                      )}
+                    </div>
+                    {view.vendor.costs && (
+                      <p className="text-xs text-base-content/70">
+                        Actual Lulu cost: {view.vendor.costs.currency}{' '}
+                        {view.vendor.costs.total ?? view.vendor.costs.amountExclTax ?? '—'}
+                        {view.vendor.costs.amountExclTax &&
+                          ` (excl. tax: ${view.vendor.costs.amountExclTax})`}
+                        {quote ? ` · Quoted EUR ${quote.totalEur}` : ''}
+                      </p>
+                    )}
+                    {needsSupplierFollowUp ? (
+                      <div className="space-y-1">
+                        <h4 className="font-semibold">
+                          {isCanceled ? 'Cancellation follow-up' : 'Supplier failure follow-up'}
+                        </h4>
+                        <p>
+                          Verify the supplier outcome and any payment or supplier credit in Lulu.
+                          Record any customer refund or replacement separately in the{' '}
+                          <a href="#ticket-comments" className="link">
+                            ticket comments
+                          </a>
+                          .
+                        </p>
+                      </div>
+                    ) : vendorStatusUpper === 'PAYMENT_FAILED' ||
+                      (isUnpaid && orderState?.group === 'needs_attention') ? (
+                      <p className="text-warning">
+                        Check this existing job and its payment in the Lulu Developer Portal. If
+                        Auto Pay failed, resolve the payment there. Refresh the order after taking
+                        action.
+                      </p>
+                    ) : isUnpaid ? (
+                      <p>Waiting for Lulu to process payment.</p>
+                    ) : isProductionDelayed ? (
+                      <p>Lulu is waiting to start production. Cancellation is still available.</p>
+                    ) : null}
+                    {trackingUrls.length > 0 ? (
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        <span>Tracking:</span>
+                        {trackingUrls.map((url, idx) => (
+                          <a
+                            key={url}
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="link link-primary"
+                          >
+                            Shipment link {idx + 1}
+                          </a>
+                        ))}
+                      </div>
+                    ) : !isUnpaid && !needsSupplierFollowUp ? (
+                      <p className="text-xs text-base-content/70">
+                        Tracking is currently unavailable.
+                      </p>
+                    ) : null}
+                    {view.vendor.lines?.map((line, index) => {
+                      const carrier =
+                        line.carrier_name ?? line.status?.messages?.carrier_name ?? line.carrier;
+                      const trackingId = line.tracking_id ?? line.status?.messages?.tracking_id;
+                      if (!carrier && !trackingId && !line.status?.name) return null;
+                      return (
+                        <p
+                          key={line.id ?? line.external_id ?? index}
+                          className="text-xs text-base-content/70"
+                        >
+                          Line {index + 1}: {line.status?.name ?? view.vendor?.status}
+                          {carrier ? ` · ${carrier}` : ''}
+                          {trackingId ? ` · #${trackingId}` : ''}
+                        </p>
+                      );
+                    })}
+                    {!closed &&
+                      status === 'submitted' &&
+                      view.vendor.cancelable &&
+                      !needsSupplierFollowUp && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            className="input input-bordered input-xs"
+                            aria-label="Cancellation reason"
+                            placeholder="Reason to cancel Lulu job"
+                            maxLength={500}
+                            value={cancelReason}
+                            onChange={(event) => setCancelReason(event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-error btn-xs"
+                            disabled={busy || !cancelReason.trim()}
+                            onClick={() => void run('cancel', { reason: cancelReason.trim() })}
+                          >
+                            Cancel Lulu job
+                          </button>
+                        </div>
+                      )}
+                  </div>
+                )}
+                {mayReconcileLulu && (
                   <div className="space-y-2">
-                    <p>
-                      Resolve the hold reason, then clear the hold to resume preparation or review.
-                    </p>
+                    {luluSubmissionUnconfirmed && (
+                      <p>
+                        Lulu submission is unconfirmed. Reconcile the order with Lulu before you
+                        retry or arrange another shipment.
+                      </p>
+                    )}
                     <button
                       className="btn btn-sm"
                       disabled={busy}
-                      onClick={() => void run('clear')}
+                      onClick={() => void run('reconcile')}
                     >
-                      Clear hold
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      className="input input-bordered input-sm"
-                      aria-label="Reason for hold"
-                      placeholder="Reason for hold"
-                      maxLength={500}
-                      value={reason}
-                      onChange={(event) => setReason(event.target.value)}
-                    />
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy || !reason.trim()}
-                      onClick={() => void run('hold', { reason: reason.trim() })}
-                    >
-                      Put on hold
+                      {luluSubmissionUnconfirmed ? 'Reconcile with Lulu' : 'Refresh order'}
                     </button>
                   </div>
                 )}
+                {(status === 'manual_dispatching' || status === 'manual_uncertain') && (
+                  <div className="space-y-2">
+                    <p>
+                      {status === 'manual_dispatching'
+                        ? 'Waiting for the printer email outcome.'
+                        : 'Printer email delivery is uncertain. Check the delivery record and confirm with the printer before retrying.'}
+                    </p>
+                    {reservationId && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => void run('verifyPrinter', { reservationId })}
+                      >
+                        Verify printer email
+                      </button>
+                    )}
+                    {status === 'manual_uncertain' && !closed && reservationId && (
+                      <div className="space-y-2">
+                        <label className="flex gap-2">
+                          <input
+                            type="checkbox"
+                            checked={verifiedNotSent}
+                            onChange={(event) => setVerifiedNotSent(event.target.checked)}
+                          />
+                          I verified that this request was never sent to the printer.
+                        </label>
+                        {verifiedNotSent && (
+                          <>
+                            <label className="block">
+                              Verification evidence
+                              <textarea
+                                className="textarea textarea-bordered w-full"
+                                required
+                                maxLength={500}
+                                value={retryReason}
+                                onChange={(event) => setRetryReason(event.target.value)}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busy || !retryReason.trim()}
+                              onClick={() =>
+                                void run('retryPrinter', {
+                                  reservationId,
+                                  verifiedNotSent: true,
+                                  reason: retryReason.trim(),
+                                })
+                              }
+                            >
+                              Return to manual release
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {status === 'manual_sent' && (
+                  <p>
+                    The proof was sent to the printer. Confirm production and delivery with the
+                    printer and record the outcome in the{' '}
+                    <a href="#ticket-comments" className="link">
+                      ticket comments
+                    </a>
+                    .
+                  </p>
+                )}
+                {editable && !onHold && status === 'manual_review' && !canReviewLayout && (
+                  <p>
+                    {view.proof?.qaPassed === false
+                      ? view.squareEdition
+                        ? view.proofOnly
+                          ? 'Prepare a staff proof from the corrected published edition.'
+                          : 'Put the order on hold and bind the corrected published edition to generate a new proof.'
+                        : view.proof.canRecheckLayout
+                          ? 'Recheck the current proof. If chapter text is still missing, correct the source and choose Revise proof.'
+                          : 'Correct the source issue and choose Revise proof to generate new files.'
+                      : 'Review the preparation issue, then prepare the proof again once it is resolved.'}
+                  </p>
+                )}
+                {editable && !onHold && status === 'proof_ready' && !view.proof?.qaPassed && (
+                  <p>Correct the print defects and prepare a new proof.</p>
+                )}
+                {editable &&
+                  !onHold &&
+                  status === 'proof_ready' &&
+                  view.proof?.qaPassed &&
+                  !view.proof.sentAt &&
+                  !skipInboxCheck && (
+                    <p>Confirm delivery of the current proof email before releasing this order.</p>
+                  )}
+                {ready && releaseBlock && releaseBlock !== luluSelectionBlock && (
+                  <p>
+                    {releaseBlock}{' '}
+                    {quote && view.proof?.supplierValidated
+                      ? fasterDelivery
+                        ? quote.shippingLevel === 'GROUND'
+                          ? 'Review the limit in Print settings.'
+                          : 'Refresh the Lulu delivery quote before release.'
+                        : 'Review the limit in Print settings or use the manual printer path.'
+                      : 'Prepare a new proof and quote before release.'}
+                  </p>
+                )}
+                {awaitingAutomaticRelease && (
+                  <p>
+                    {view.provider === 'lulu'
+                      ? 'Lulu receives the proof after online approval or when the review period ends.'
+                      : 'The assigned printer receives an email after online approval or when the review period ends.'}
+                  </p>
+                )}
+                {ready &&
+                  !awaitingAutomaticRelease &&
+                  view.provider === 'lulu' &&
+                  quote &&
+                  !releaseBlock && (
+                    <fieldset className="space-y-2" disabled={busy}>
+                      <legend className="sr-only">Confirm Lulu submission</legend>
+                      <label className="flex gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checkedInbox}
+                          onChange={(event) => setCheckedInbox(event.target.checked)}
+                        />
+                        {view.proofOnly
+                          ? 'I reviewed staff proof version'
+                          : view.adminOrder
+                            ? 'I reviewed admin proof version'
+                            : 'I checked the inbox and reviewed proof version'}{' '}
+                        {view.proofVersion}.
+                      </label>
+                      <label>
+                        Confirm total EUR{' '}
+                        <input
+                          className="input input-bordered input-sm"
+                          type="number"
+                          step="0.01"
+                          value={amount}
+                          onChange={(event) => setAmount(event.target.value)}
+                        />
+                      </label>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={busy || !checkedInbox || Number(amount) !== quote.totalEur}
+                        onClick={() =>
+                          void run('submit', {
+                            confirmationId: quote.confirmationId,
+                            checkedInbox: true,
+                            confirmedTotalEur: Number(amount),
+                            proofVersion: view.proofVersion,
+                          })
+                        }
+                      >
+                        {view.proofOnly
+                          ? 'Submit one proof to Lulu'
+                          : view.squareEdition
+                            ? 'Release square order to Lulu'
+                            : 'Submit to Lulu'}
+                      </button>
+                    </fieldset>
+                  )}
+              </section>
+            </>
+          )}
+          <Activity
+            view={view}
+            ticketCreatedAt={ticketCreatedAt}
+            comments={comments}
+            composer={composer}
+          />
+        </div>
+        <aside className="min-w-0 space-y-4">
+          <div className="rounded-box bg-base-100 p-5 space-y-4 divide-y divide-base-300">
+            <section className="pb-4">
+              <h2 className="font-semibold mb-1">Customer</h2>
+              {customer?.id ? (
+                <Link className="link link-primary" href={'/users/' + customer.id}>
+                  {customer.name || 'View account'}
+                </Link>
+              ) : (
+                customer?.name
+              )}
+              {customer?.email && customer.email !== view?.purchaserEmail && (
+                <p>{customer.email}</p>
+              )}
+              {customer?.phone && customer.phone !== view?.shippingAddress.phone_number && (
+                <p>{customer.phone}</p>
+              )}
+            </section>
+            {view && (
+              <>
+                <div className="space-y-1 pb-4">
+                  <h3 className="font-semibold">Shipping address for this order</h3>
+                  {view.purchaserEmail && (
+                    <p className="text-sm">Purchaser and proof recipient: {view.purchaserEmail}</p>
+                  )}
+                  <address className="not-italic text-sm">
+                    {view.shippingAddress.name !== customer?.name && (
+                      <div>Recipient: {view.shippingAddress.name}</div>
+                    )}
+                    <div>{view.shippingAddress.street1}</div>
+                    {view.shippingAddress.street2 && <div>{view.shippingAddress.street2}</div>}
+                    <div>
+                      {[
+                        view.shippingAddress.postcode,
+                        view.shippingAddress.city,
+                        view.shippingAddress.state_code,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    </div>
+                    <div>{view.shippingAddress.country_code}</div>
+                    {view.shippingAddress.phone_number && (
+                      <div>{view.shippingAddress.phone_number}</div>
+                    )}
+                    {view.shippingAddress.email !== view.purchaserEmail &&
+                      view.shippingAddress.email !== customer?.email && (
+                        <div>{view.shippingAddress.email}</div>
+                      )}
+                  </address>
+                </div>
+                {view.holdReason && editable && (
+                  <details
+                    className="pb-4 overflow-x-auto [&_input]:min-w-0 [&_select]:min-w-0"
+                    open={Boolean(view.addressReview)}
+                  >
+                    <summary className="cursor-pointer link">Edit address</summary>
+                    <ShippingCorrection
+                      key={`${view.proofVersion}-${view.shippingAddress.street1}`}
+                      address={view.shippingAddress}
+                      provider={view.provider === 'lulu' ? 'lulu' : 'manual'}
+                      suggested={view.addressReview?.suggested}
+                      taxIdPresent={view.taxIdPresent}
+                      busy={busy}
+                      proofOnly={view.proofOnly}
+                      submit={(shippingAddress) =>
+                        void run('correctShipping', {
+                          customerConfirmed: true,
+                          expectedProofVersion: view.proofVersion,
+                          shippingAddress,
+                        })
+                      }
+                    />
+                  </details>
+                )}
+
+                {view.payment && (
+                  <details className="pb-4">
+                    <summary className="cursor-pointer font-medium">
+                      Order total {eur(view.payment.priceCents)}
+                    </summary>
+                    <p>
+                      Balance {eur(view.payment.walletCents)} &middot; Stripe{' '}
+                      {eur(view.payment.stripeCents)}
+                    </p>
+                  </details>
+                )}
+                <p>
+                  Printer{' '}
+                  {view.provider === 'lulu' ? 'Lulu' : (view.partner?.name ?? 'To be assigned')}
+                  {view.proofOnly
+                    ? ' · Staff proof'
+                    : view.adminOrder
+                      ? ' · Admin print order'
+                      : ''}
+                </p>
               </>
             )}
-            {editable && !onHold && status === 'manual_review' && !canReviewLayout && (
-              <p>
-                {view.proof?.qaPassed === false
-                  ? view.squareEdition
-                    ? view.proofOnly
-                      ? 'Prepare a staff proof from the corrected published edition.'
-                      : 'Put the order on hold and bind the corrected published edition to generate a new proof.'
-                    : view.proof.canRecheckLayout
-                      ? 'Recheck the current proof. If chapter text is still missing, correct the source and choose Revise proof.'
-                      : 'Correct the source issue and choose Revise proof to generate new files.'
-                  : 'Review the preparation issue, then prepare the proof again once it is resolved.'}
-              </p>
-            )}
-            {editable && !onHold && status === 'proof_ready' && !view.proof?.qaPassed && (
-              <p>Correct the print defects and prepare a new proof.</p>
-            )}
-            {editable &&
-              !onHold &&
-              status === 'proof_ready' &&
-              view.proof?.qaPassed &&
-              !view.proof.sentAt &&
-              !skipInboxCheck && (
-                <p>Confirm delivery of the current proof email before releasing this order.</p>
-              )}
-            {ready && releaseBlock && releaseBlock !== luluSelectionBlock && (
-              <p>
-                {releaseBlock}{' '}
-                {quote && view.proof?.supplierValidated
-                  ? fasterDelivery
-                    ? quote.shippingLevel === 'GROUND'
-                      ? 'Review the limit in Print settings.'
-                      : 'Refresh the Lulu delivery quote before release.'
-                    : 'Review the limit in Print settings or use the manual printer path.'
-                  : 'Prepare a new proof and quote before release.'}
-              </p>
-            )}
-            {awaitingAutomaticRelease && (
-              <p>
-                {view.provider === 'lulu'
-                  ? 'Lulu receives the proof after online approval or when the review period ends.'
-                  : 'The assigned printer receives an email after online approval or when the review period ends.'}
-              </p>
-            )}
-            {ready &&
-              !awaitingAutomaticRelease &&
-              view.provider === 'lulu' &&
-              quote &&
-              !releaseBlock && (
-                <fieldset className="space-y-2" disabled={busy}>
-                  <legend className="sr-only">Confirm Lulu submission</legend>
-                  <label className="flex gap-2">
-                    <input
-                      type="checkbox"
-                      checked={checkedInbox}
-                      onChange={(event) => setCheckedInbox(event.target.checked)}
-                    />
-                    {view.proofOnly
-                      ? 'I reviewed staff proof version'
-                      : view.adminOrder
-                        ? 'I reviewed admin proof version'
-                        : 'I checked the inbox and reviewed proof version'}{' '}
-                    {view.proofVersion}.
-                  </label>
-                  <label>
-                    Confirm total EUR{' '}
-                    <input
-                      className="input input-bordered input-sm"
-                      type="number"
-                      step="0.01"
-                      value={amount}
-                      onChange={(event) => setAmount(event.target.value)}
-                    />
-                  </label>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    disabled={busy || !checkedInbox || Number(amount) !== quote.totalEur}
-                    onClick={() =>
-                      void run('submit', {
-                        confirmationId: quote.confirmationId,
-                        checkedInbox: true,
-                        confirmedTotalEur: Number(amount),
-                        proofVersion: view.proofVersion,
-                      })
-                    }
-                  >
-                    {view.proofOnly
-                      ? 'Submit one proof to Lulu'
-                      : view.squareEdition
-                        ? 'Release square order to Lulu'
-                        : 'Submit to Lulu'}
-                  </button>
-                </fieldset>
-              )}
-            <StateHistory
-              view={view}
-              ticketStatus={ticketStatus}
-              ticketCreatedAt={ticketCreatedAt}
-              ticketUpdatedAt={ticketUpdatedAt}
-            >
+          </div>
+          {view ? (
+            <OrderDetails view={view} ticketStatus={ticketStatus}>
               {details}
-            </StateHistory>
-            {view.canCancelBeforeDispatch && (
-              <div className="mt-4">
+            </OrderDetails>
+          ) : (
+            details
+          )}
+          {view?.canCancelBeforeDispatch && (
+            <div className="mt-4">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-expanded={cancelExpandedFor === ticketId}
+                aria-controls={cancelFormId}
+                onClick={() =>
+                  setCancelExpandedFor(cancelExpandedFor === ticketId ? null : ticketId)
+                }
+              >
+                Cancel before printing
+              </button>
+              <form
+                id={cancelFormId}
+                hidden={cancelExpandedFor !== ticketId}
+                className="space-y-2 rounded-box border border-error/40 p-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (cancelExpandedFor !== ticketId) return;
+                  void run('cancelBeforeDispatch', { reason: cancelReason.trim() });
+                }}
+              >
+                <p>This permanently stops fulfillment and starts any refund due.</p>
+                <label className="form-control">
+                  <span className="label-text">Cancellation reason</span>
+                  <textarea
+                    className="textarea textarea-bordered w-full"
+                    maxLength={500}
+                    required
+                    value={cancelReason}
+                    onChange={(event) => setCancelReason(event.target.value)}
+                  />
+                </label>
                 <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-expanded={cancelExpandedFor === ticketId}
-                  aria-controls={cancelFormId}
-                  onClick={() =>
-                    setCancelExpandedFor(cancelExpandedFor === ticketId ? null : ticketId)
-                  }
+                  type="submit"
+                  className="btn btn-error btn-sm"
+                  disabled={busy || !cancelReason.trim()}
                 >
-                  Cancel before printing
+                  Cancel order before printing
                 </button>
-                <form
-                  id={cancelFormId}
-                  hidden={cancelExpandedFor !== ticketId}
-                  className="space-y-2 rounded-box border border-error/40 p-3"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (cancelExpandedFor !== ticketId) return;
-                    void run('cancelBeforeDispatch', { reason: cancelReason.trim() });
-                  }}
-                >
-                  <p>This permanently stops fulfillment and starts any refund due.</p>
-                  <label className="form-control">
-                    <span className="label-text">Cancellation reason</span>
-                    <textarea
-                      className="textarea textarea-bordered w-full"
-                      maxLength={500}
-                      required
-                      value={cancelReason}
-                      onChange={(event) => setCancelReason(event.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    className="btn btn-error btn-sm"
-                    disabled={busy || !cancelReason.trim()}
-                  >
-                    Cancel order before printing
-                  </button>
-                </form>
-              </div>
-            )}
-          </>
-        )}
+              </form>
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );
