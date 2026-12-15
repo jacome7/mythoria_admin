@@ -106,6 +106,10 @@ Premium story retries resume the original SGW run. Open published premium editio
 
 `DIRECT_PAYMENTS_ENABLED` defaults to `false`. When enabled, legacy credit adjustments are retired; Revenue direct-payment operations proxy to the WebApp-owned ledger through its authenticated internal command API and record Admin audit events. Coordinate configuration and cutover with the [shared direct-payments guide](../docs/DIRECT_PAYMENTS.md). Local implementation does not authorize production migration, deployment or activation.
 
+## Daily marketing reporting
+
+The [daily job](docs/marketing-reporting.md) has its own image and runtime identity. When the CLI or its dependencies change, build the job from the same reviewed revision as Admin. Verify the execution and stored daily coverage separately from the dashboard health check. Keep raw customer and transaction identifiers out of reports and logs.
+
 <!-- BEGIN:nextjs-agent-upgrade -->
 
 ## Next.js upgrade reminders

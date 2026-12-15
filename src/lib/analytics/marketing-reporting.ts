@@ -25,6 +25,10 @@ export const reportingConfig = z
   })
   .strict();
 export type Config = z.infer<typeof reportingConfig>;
+export function isGa4ReportingDay(day: string, c: Config) {
+  return !c.ga4ActiveFrom || day >= c.ga4ActiveFrom.slice(0, 10);
+}
+
 export async function request(url: string, headers: Record<string, string>, body?: unknown) {
   const response = await fetch(url, {
     headers: { ...headers, 'Content-Type': 'application/json' },
@@ -43,8 +47,12 @@ export async function google(scope: string) {
   if (!token) throw Error('No reporting credentials');
   return { Authorization: 'Bearer ' + token };
 }
-export function sources(day: string, c: Config): Record<string, () => Promise<DailyReport>> {
-  const tasks: Record<string, () => Promise<DailyReport>> = {};
+export function sources(
+  day: string,
+  c: Config,
+  asOf = new Date(),
+): Record<string, () => Promise<DailyReport | null>> {
+  const tasks: Record<string, () => Promise<DailyReport | null>> = {};
   if (c.searchSite)
     tasks.search = async () => {
       const data = z
@@ -65,18 +73,21 @@ export function sources(day: string, c: Config): Record<string, () => Promise<Da
         figures: { clicks: data.rows[0].clicks },
       };
     };
-  if (c.gaProperty)
+  if (c.gaProperty && isGa4ReportingDay(day, c))
     tasks.ga4 = async () => {
       const data = z
         .object({
+          dimensionHeaders: z.tuple([z.object({ name: z.literal('eventName') })]),
+          metricHeaders: z.tuple([z.object({ name: z.literal('eventCount') })]),
+          rowCount: z.number().int().nonnegative().optional(),
           rows: z
             .array(
               z.object({
-                dimensionValues: z.array(z.object({ value: z.string() })),
-                metricValues: z.array(z.object({ value: numeric })),
+                dimensionValues: z.tuple([z.object({ value: z.string() })]),
+                metricValues: z.tuple([z.object({ value: numeric })]),
               }),
             )
-            .min(1),
+            .default([]),
           metadata: z
             .object({
               subjectToThresholding: z.boolean().optional(),
@@ -96,12 +107,25 @@ export function sources(day: string, c: Config): Record<string, () => Promise<Da
           ),
         );
       if (data.metadata?.subjectToThresholding) throw Error('Thresholded');
+      if (data.rowCount !== undefined && data.rowCount !== data.rows.length)
+        throw Error('Incomplete GA4 report');
+      const timezone = data.metadata?.timeZone ?? c.gaTimezone;
+      if (data.rows.length === 0) {
+        const today = new Intl.DateTimeFormat('sv-SE', {
+          timeZone: timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(asOf);
+        if (day === today) return null;
+        throw Error('Empty GA4 report');
+      }
       const count = (name: string) =>
         data.rows.find((r) => r.dimensionValues[0].value === name)?.metricValues[0].value ?? 0;
       return {
         source: 'ga4',
         day,
-        timezone: data.metadata?.timeZone ?? c.gaTimezone,
+        timezone,
         figures: {
           registrations: count('sign_up'),
           checkouts: count('begin_checkout'),

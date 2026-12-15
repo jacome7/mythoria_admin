@@ -4,6 +4,14 @@ Apply only the generated [backoffice migration 0010](../drizzle/0010_marketing_d
 
 ## Daily collection
 
+### Production job, 15 December 2026
+
+The Admin web image contains the Next.js server. Build the reporting CLI separately with `gcloud builds submit --config=cloudbuild.marketing.yaml --substitutions=_IMAGE=IMAGE_URI` from a clean Admin source archive. Use an immutable commit tag and deploy its resolved digest to the `mythoria-marketing-daily` Cloud Run job in `europe-west9`. Preserve the existing job identity, secret version and private network settings during updates. Run one task at a time.
+
+The daily schedule is 16:15 UTC. Cloud Scheduler sends an OAuth-authenticated POST to the Cloud Run v2 job execution endpoint. Its trigger identity only needs permission to invoke this job. The runtime reads the GA4 property and its regional BigQuery export. It uses a dedicated database login with read access to required reconciliation fields in Mythoria and only SELECT, INSERT and UPDATE on the backoffice daily table. Keep the password in Secret Manager. The dashboard needs only the two actual activation timestamps in the reporting configuration. Do not copy job credentials into the web service.
+
+GA4 and export reads start on the UTC day containing the recorded GA4 activation. Local delivery checks still include earlier days. A current property day with no observed events remains pending. Missing historical data, thresholding and failed calls do not overwrite existing reports. Check execution status and per-source coverage, including recent exports marked pending. Scheduler delivery alone only confirms that an execution was requested. Pause the schedule if needed, inspect execution logs, then retry the affected date or the rolling refresh. Repeated runs upsert the same daily aggregates without sending conversions.
+
 Run `npm run marketing:daily -- refresh` from Admin in an authenticated job with the normal database configuration. Schedule once daily after the property export in the authorised release. The command recomputes today and the four preceding days. Pass a single ISO day after refresh for a targeted recheck. The CLI writes daily aggregates to backoffice only. Configure MARKETING_REPORTING_CONFIG as a JSON object with the following optional fields.
 
 | Field                                        | Meaning                                                                                   |

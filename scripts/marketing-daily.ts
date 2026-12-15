@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { dailyImports, saveReports } from '@/db/services/marketing-external';
 import { getMarketingLocalReconciliation } from '@/db/services/marketing-reconciliation';
-import { reportingConfig, sources } from '@/lib/analytics/marketing-reporting';
+import { isGa4ReportingDay, reportingConfig, sources } from '@/lib/analytics/marketing-reporting';
 import { exportReport } from '@/lib/analytics/marketing-export';
 
 const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -21,7 +21,7 @@ async function main() {
     ? [z.iso.date().parse(input)]
     : [0, 1, 2, 3, 4].map((n) => date(+asOf - n * 86400000));
   for (const day of days) {
-    const tasks = sources(day, config);
+    const tasks = sources(day, config, asOf);
     const local = await getMarketingLocalReconciliation({
       startDate: day,
       endDateExclusive: date(Date.parse(day) + 86400000),
@@ -47,7 +47,7 @@ async function main() {
           ).length,
         },
       });
-      if (config.exportDataset && day < date(+asOf))
+      if (config.exportDataset && day < date(+asOf) && isGa4ReportingDay(day, config))
         tasks.export = () => exportReport(day, local.purchases, config);
     } else {
       console.warn({ day, source: 'health', status: 'unavailable' });
@@ -56,6 +56,10 @@ async function main() {
     for (const [name, read] of Object.entries(tasks)) {
       try {
         const row = await read();
+        if (!row) {
+          console.info({ day, source: name, status: 'pending' });
+          continue;
+        }
         await saveReports([row], 'api');
         console.info({ day, source: name, figures: row.figures });
       } catch {

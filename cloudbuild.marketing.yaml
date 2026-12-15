@@ -1,0 +1,10 @@
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '-f', 'Dockerfile.marketing', '-t', '${_IMAGE}', '.']
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+images:
+  - '${_IMAGE}'
