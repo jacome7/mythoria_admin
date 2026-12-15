@@ -10,6 +10,7 @@ const config = getMultiDatabaseConfig();
 
 export default defineConfig({
   schema: [
+    './src/db/schema/marketing-daily.ts',
     './src/db/schema/auth.ts',
     './src/db/schema/tickets.ts',
     './src/db/schema/managers.ts',

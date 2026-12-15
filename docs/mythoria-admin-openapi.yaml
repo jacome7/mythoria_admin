@@ -1335,6 +1335,34 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/admin/marketing/snapshot:
+    get:
+      tags: [Admin Users]
+      summary: Read the aggregate marketing dashboard
+      parameters:
+        - in: query
+          name: range
+          schema:
+            type: string
+            enum: [today, yesterday, 7d, 30d, custom]
+            default: 7d
+        - in: query
+          name: from
+          description: Inclusive UTC start date for a custom range.
+          schema: { type: string, format: date }
+        - in: query
+          name: to
+          description: Inclusive UTC end date for a custom range.
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Business, request, provider and delivery aggregates with per-source availability.
+        '400':
+          description: Invalid date range.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/admin/managers:
     get:
       tags: [Admin Users]

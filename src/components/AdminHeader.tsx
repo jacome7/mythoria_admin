@@ -289,6 +289,11 @@ export default function AdminHeader() {
                 onMouseLeave={handleSubmenuMouseLeave}
               >
                 <li>
+                  <Link href="/marketing" onClick={closeDropdown}>
+                    Marketing analytics
+                  </Link>
+                </li>
+                <li>
                   <Link href="/revenue" onClick={closeDropdown}>
                     Revenue
                   </Link>
@@ -511,6 +516,11 @@ export default function AdminHeader() {
                 </button>
                 {mobileFinOpen && (
                   <ul className="pl-4">
+                    <li>
+                      <Link href="/marketing" onClick={closeDrawer}>
+                        Marketing analytics
+                      </Link>
+                    </li>
                     <li>
                       <Link href="/revenue" onClick={closeDrawer}>
                         Revenue

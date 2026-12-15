@@ -27,6 +27,7 @@ We apply the Diátaxis model so that each document answers a single type of ques
 
 - [Email delivery](email-delivery.md): stable notification events, response states and cross-service rollout.
 - [Print fulfillment operations](print-fulfillment.md): provider settings, ticket controls, and manual dispatch safeguards.
+- See the [marketing dashboard definitions](features/marketing-analytics.md) for cohort, cash, refund, contribution, and delivery coverage.
 
 | Doc                                        | Scope                                                                                |
 | ------------------------------------------ | ------------------------------------------------------------------------------------ |
@@ -107,3 +108,5 @@ See the [referral implementation and operations guide](referrals.md) for this se
 See the [survey analytics guide](survey-analytics.md) for the Surveys / Customer Research section (roles, audit log, analytics endpoints, metric definitions).
 
 - [Biographer operations](how-to/biographer-operations.md)
+
+- [Daily marketing reporting and imports](marketing-reporting.md)

@@ -27,6 +27,26 @@ export interface EnvVarDescriptor {
 
 export const envManifest: EnvVarDescriptor[] = [
   {
+    name: 'MARKETING_REPORTING_CONFIG',
+    required: false,
+    scopes: ['runtime', 'dev'],
+    note: 'Read-only daily reporting job JSON configuration.',
+  },
+  {
+    name: 'MARKETING_GOOGLE_ADS_TOKEN',
+    required: false,
+    scopes: ['runtime', 'dev'],
+    secret: true,
+    source: 'secret-manager',
+  },
+  {
+    name: 'MARKETING_CHATGPT_ADS_KEY',
+    required: false,
+    scopes: ['runtime', 'dev'],
+    secret: true,
+    source: 'secret-manager',
+  },
+  {
     name: 'DIRECT_PAYMENTS_ENABLED',
     required: false,
     scopes: ['dev', 'runtime', 'prod'],

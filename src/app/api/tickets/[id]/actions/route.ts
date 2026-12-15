@@ -9,7 +9,6 @@ import { creditLedger, authorCreditBalances } from '@/db/schema/credits';
 import { sql } from 'drizzle-orm';
 import { notificationClient } from '@/lib/notifications/client';
 import { adminService } from '@/db/services';
-import { ga4Service } from '@/lib/analytics/ga4';
 
 const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
 
@@ -122,6 +121,18 @@ async function confirmMbwayPayment(
   let orderId: string | null = null;
 
   await mythoriaDb.transaction(async (tx) => {
+    const providerOrderId = `MBWAY-${ticket.id}`;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${providerOrderId}, 0))`);
+    const prior = await tx.execute<{ order_id: string }>(sql`
+      select order_id from payment_orders
+      where provider = 'other' and provider_order_id = ${providerOrderId}
+      limit 1
+    `);
+    if (prior.rows[0]) {
+      orderId = prior.rows[0].order_id;
+      return;
+    }
+
     const [order] = await tx
       .insert(paymentOrders)
       .values({
@@ -130,7 +141,8 @@ async function confirmMbwayPayment(
         currency: 'EUR',
         status: 'completed',
         provider: 'other',
-        providerOrderId: `MBWAY-${ticket.id}`,
+        providerOrderId,
+        completedAt: now,
         creditBundle: {
           credits,
           price: amount,
@@ -196,31 +208,6 @@ async function confirmMbwayPayment(
 
   await TicketService.updateMetadata(ticket.id, updatedMetadata);
   await TicketService.updateStatus(ticket.id, 'resolved');
-
-  // Send GA4 Purchase Event
-  try {
-    // Extract analytics data from metadata if available
-    const analyticsData = metadata.analytics ?? {};
-
-    await ga4Service.sendPurchaseEvent({
-      user_id: authorId,
-      client_id: analyticsData.client_id,
-      session_id: analyticsData.session_id,
-      transaction_id: orderId || `MBWAY-${ticket.id}`,
-      value: amount,
-      currency: 'EUR',
-      items: [
-        {
-          item_id: `credits-${credits}`,
-          item_name: `${credits} Credits Bundle`,
-          price: amount,
-          quantity: 1,
-        },
-      ],
-    });
-  } catch (error) {
-    console.error('Failed to send GA4 purchase event:', error);
-  }
 
   // Send notification to user
   try {

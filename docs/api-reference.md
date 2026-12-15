@@ -59,6 +59,8 @@ MCP transport update (2026-10-27): `POST /api/mcp` accepts authenticated JSON-RP
 | Notifications | `GET /api/mail-marketing/*` | Proxy routes for notification-engine APIs (campaign controls, stats). |
 | Postmaster | `GET /api/postmaster/traffic-stats` | Google Postmaster telemetry for deliverability dashboards. |
 
+`GET /api/admin/marketing/snapshot` serves the authenticated marketing dashboard. It accepts `range=today|yesterday|7d|30d|custom`. Use `from` and `to` with `custom`, both inclusive UTC calendar dates. It returns business, traffic, provider, coverage and contribution aggregates with independent availability. See the [metric definitions](features/marketing-analytics.md).
+
 ### Paid & admin print fulfillment
 
 - `GET /api/admin/stories/[storyId]/premium-print?revision=<uuid>` reads the current published edition's PDF export status. `POST` starts or retries a staff export with an authorized Admin session and trusted request origin. The response lists the available parts when ready.

@@ -86,7 +86,7 @@ See the [referral implementation and operations guide](docs/referrals.md) for th
 
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -105,3 +105,11 @@ Premium story retries resume the original SGW run. Open published premium editio
 ## Direct payments
 
 `DIRECT_PAYMENTS_ENABLED` defaults to `false`. When enabled, legacy credit adjustments are retired; Revenue direct-payment operations proxy to the WebApp-owned ledger through its authenticated internal command API and record Admin audit events. Coordinate configuration and cutover with the [shared direct-payments guide](../docs/DIRECT_PAYMENTS.md). Local implementation does not authorize production migration, deployment or activation.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
