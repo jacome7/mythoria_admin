@@ -19,8 +19,21 @@ const AVAILABLE_VARIABLES: Variable[] = [
     description: 'One-click unsubscribe',
     availableFor: 'Users + Leads',
   },
-  { name: '{{homepageLink}}', description: 'Homepage with tracking', availableFor: 'Leads' },
-  { name: '{{termsLink}}', description: 'Terms and conditions link', availableFor: 'Leads' },
+  {
+    name: '{{homepageLink}}',
+    description: 'Homepage with tracking',
+    availableFor: 'Users + Leads',
+  },
+  {
+    name: '{{termsLink}}',
+    description: 'Terms and conditions link',
+    availableFor: 'Users + Leads',
+  },
+  {
+    name: '{{privacyLink}}',
+    description: 'Localized privacy policy',
+    availableFor: 'Users + Leads',
+  },
   {
     name: '{{physicalAddress}}',
     description: 'Company physical address',
@@ -47,11 +60,6 @@ const SURVEY_VARIABLES: Variable[] = [
   {
     name: '{{rewardDeadline}}',
     description: 'Gift claim deadline (localized, empty if none)',
-    availableFor: 'Survey',
-  },
-  {
-    name: '{{privacyLink}}',
-    description: 'Privacy policy URL (localized)',
     availableFor: 'Survey',
   },
 ];

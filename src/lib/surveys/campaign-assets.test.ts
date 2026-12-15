@@ -1,193 +1,229 @@
 import Handlebars from 'handlebars';
+import { hasObsoleteCreditOffer } from '../campaigns/retired-credit-offers';
 import { findMissingSurveyAssetVariables } from './asset-requirements';
 import {
   getSurveyCampaignAsset,
   SURVEY_ASSET_LOCALES,
   type SurveyCampaignKind,
   type SurveyCohortKey,
+  type SurveyAssetLocale,
 } from './campaign-assets';
 
 const KINDS: SurveyCampaignKind[] = ['invite', 'reminder'];
 const COHORTS: SurveyCohortKey[] = ['C1', 'C2', 'C3'];
 
 const VARIABLES = {
-  firstName: 'Ana',
+  firstName: 'Ana & <Rita>',
   surveyLink: 'https://mythoria.pt/en-US/survey/abc?x=1&y=2',
   surveyDeadline: 'November 30, 2026',
-  surveyMinutes: '3',
+  surveyMinutes: 17,
   rewardDeadline: 'December 31, 2026',
-  privacyLink: 'https://mythoria.pt/en-US/privacy-policy',
-  unsubscribeLink: 'https://mythoria.pt/api/e/unsub/user/123',
-  physicalAddress: 'Mythoria Lda. | Porto, Portugal',
+  privacyLink: 'https://mythoria.pt/en-US/privacy-policy?x=1&y=2',
+  termsLink: 'https://mythoria.pt/en-US/termsAndConditions?x=1&y=2',
+  unsubscribeLink: 'https://mythoria.pt/api/e/unsub/user/123?x=1&y=2',
+  physicalAddress: 'Mythoria Lda. | Rua A & B, Porto',
 };
 
-describe('survey campaign assets', () => {
-  for (const kind of KINDS) {
-    for (const cohort of COHORTS) {
-      for (const locale of SURVEY_ASSET_LOCALES) {
+const COPY_EXPECTATIONS = {
+  'en-US': {
+    greeting: 'Hi!',
+    duration: 'It takes about 17 minutes.',
+    closing: 'Warmly,',
+    team: 'The Mythoria Team ❤️',
+    terms: 'Terms and Conditions',
+    unsubscribe: 'Unsubscribe from marketing emails',
+    firstStory: 'publish your first story',
+    publishedStory: 'one of your published stories',
+    awaitingStory: 'publish one before claiming your gift',
+    sameAccount: 'in the same Mythoria account',
+  },
+  'pt-PT': {
+    greeting: 'Olá!',
+    duration: 'Demora cerca de 17 minutos.',
+    closing: 'Com carinho,',
+    team: 'A equipa Mythoria ❤️',
+    terms: 'Termos e Condições',
+    unsubscribe: 'Cancelar a subscrição de emails de marketing',
+    firstStory: 'publique a sua primeira história',
+    publishedStory: 'de uma das suas histórias publicadas',
+    awaitingStory: 'publique uma antes de pedir a oferta',
+    sameAccount: 'na mesma conta Mythoria',
+  },
+  'es-ES': {
+    greeting: '¡Hola!',
+    duration: 'Te llevará unos 17 minutos.',
+    closing: 'Con cariño,',
+    team: 'El equipo de Mythoria ❤️',
+    terms: 'Términos y condiciones',
+    unsubscribe: 'Darte de baja de los correos comerciales',
+    firstStory: 'publica tu primera historia',
+    publishedStory: 'de una de tus historias publicadas',
+    awaitingStory: 'publica una antes de pedir tu regalo',
+    sameAccount: 'en la misma cuenta de Mythoria',
+  },
+  'fr-FR': {
+    greeting: 'Bonjour !',
+    duration: 'Comptez environ 17 minutes.',
+    closing: 'Chaleureusement,',
+    team: 'L’équipe Mythoria ❤️',
+    terms: 'Conditions générales',
+    unsubscribe: 'Se désabonner des e-mails marketing',
+    firstStory: 'publiez votre première histoire',
+    publishedStory: 'l’une de vos histoires publiées',
+    awaitingStory: 'publiez-en une avant de demander votre cadeau',
+    sameAccount: 'sur le même compte Mythoria',
+  },
+  'de-DE': {
+    greeting: 'Hallo!',
+    duration: 'Das dauert etwa 17 Minuten.',
+    closing: 'Herzliche Grüße',
+    team: 'Dein Mythoria-Team ❤️',
+    terms: 'Allgemeine Geschäftsbedingungen',
+    unsubscribe: 'Werbe-E-Mails abbestellen',
+    firstStory: 'veröffentliche deine erste Geschichte',
+    publishedStory: 'einer deiner veröffentlichten Geschichten',
+    awaitingStory: 'nach der ersten Veröffentlichung einlösen',
+    sameAccount: 'im selben Mythoria-Konto',
+  },
+} satisfies Record<
+  SurveyAssetLocale,
+  {
+    greeting: string;
+    duration: string;
+    closing: string;
+    team: string;
+    terms: string;
+    unsubscribe: string;
+    firstStory: string;
+    publishedStory: string;
+    awaitingStory: string;
+    sameAccount: string;
+  }
+>;
+
+describe('default survey campaign assets', () => {
+  for (const locale of SURVEY_ASSET_LOCALES) {
+    const copy = COPY_EXPECTATIONS[locale];
+    for (const kind of KINDS) {
+      for (const cohort of COHORTS) {
         describe(`${kind} / ${cohort} / ${locale}`, () => {
           const asset = getSurveyCampaignAsset(kind, cohort, locale);
+          const renderHtml = Handlebars.compile(asset.htmlBody);
+          const renderText = Handlebars.compile(asset.textBody);
 
-          it('has a subject and required footer variables', () => {
-            expect(asset.subject.trim()).not.toBe('');
-            for (const variable of [
-              '{{surveyLink}}',
-              '{{unsubscribeLink}}',
-              '{{privacyLink}}',
-              '{{physicalAddress}}',
-            ]) {
-              expect(asset.htmlBody).toContain(variable);
-            }
-            expect(asset.htmlBody).toContain('support@mythoria.pt');
-            expect(asset.htmlBody).toContain('{{rewardDeadline}}');
-            expect(asset.htmlBody).toContain('{{surveyDeadline}}');
-            expect(asset.htmlBody).toContain('{{surveyMinutes}}');
-            expect(asset.textBody).toContain('{{{surveyDeadline}}}');
-            expect(asset.textBody).toContain('{{{surveyMinutes}}}');
-            expect(asset.textBody).toContain('{{{surveyLink}}}');
-            expect(asset.textBody).toContain('{{{unsubscribeLink}}}');
-          });
-
-          it('passes the survey asset validation rule', () => {
+          it('passes dispatch asset requirements and renders the same footer links in both formats', () => {
             expect(findMissingSurveyAssetVariables(asset)).toEqual([]);
-          });
+            expect(hasObsoleteCreditOffer(asset)).toBe(false);
 
-          it('highlights the gift in a card above the call-to-action', () => {
-            const giftIndex = asset.htmlBody.indexOf("data-gift-card='true'");
-            const ctaIndex = asset.htmlBody.indexOf("<a href='{{surveyLink}}'");
-            expect(giftIndex).toBeGreaterThan(-1);
-            expect(giftIndex).toBeLessThan(ctaIndex);
-          });
-
-          it('never hard-codes the survey duration', () => {
-            const html = Handlebars.compile(asset.htmlBody)({ ...VARIABLES, surveyMinutes: '' });
-            expect(html).not.toMatch(/\d\s*(minutes|minutos|Minuten)/i);
-          });
-
-          it('compiles and renders with Handlebars', () => {
-            const html = Handlebars.compile(asset.htmlBody)(VARIABLES);
-            const text = Handlebars.compile(asset.textBody)(VARIABLES);
+            const html = renderHtml(VARIABLES);
+            const text = renderText(VARIABLES);
+            for (const name of [
+              'surveyLink',
+              'privacyLink',
+              'termsLink',
+              'unsubscribeLink',
+            ] as const) {
+              expect(html).toContain(`href='${Handlebars.escapeExpression(VARIABLES[name])}'`);
+              expect(text).toContain(VARIABLES[name]);
+            }
+            expect(html).toContain(`href='https://mythoria.pt/${locale}'`);
+            expect(text).toContain(`https://mythoria.pt/${locale}\n`);
+            expect(html).toContain(`>${copy.terms}</a>`);
+            expect(html).toContain(`>${copy.unsubscribe}</a>`);
+            expect(text).toContain(`${copy.terms}: ${VARIABLES.termsLink}`);
+            expect(text).toContain(`${copy.unsubscribe}: ${VARIABLES.unsubscribeLink}`);
+            expect(html).toContain(Handlebars.escapeExpression(VARIABLES.physicalAddress));
+            expect(text).toContain(VARIABLES.physicalAddress);
+            expect(html).toContain("href='mailto:support@mythoria.pt'");
+            expect(text).toContain('support@mythoria.pt');
             expect(html).not.toContain('{{');
             expect(text).not.toContain('{{');
-            expect(html).toContain('Ana');
-            expect(html).toContain('December 31, 2026');
-            expect(text).toContain('https://mythoria.pt/en-US/survey/abc?x=1&y=2');
-            expect(text).toContain(VARIABLES.unsubscribeLink);
           });
 
-          it('renders without optional firstName and rewardDeadline', () => {
-            const vars = { ...VARIABLES, firstName: '', rewardDeadline: '' };
-            const html = Handlebars.compile(asset.htmlBody)(vars);
-            const text = Handlebars.compile(asset.textBody)(vars);
-            expect(html).not.toContain('{{');
-            expect(html).not.toContain('Ana');
-            expect(html).not.toContain('December 31, 2026');
-            expect(text).not.toContain('undefined');
+          it('renders the survey deadline and the gift redemption deadline separately before the action', () => {
+            const html = renderHtml(VARIABLES);
+            const text = renderText(VARIABLES);
+            const body = html.slice(html.indexOf('</head>'));
+            const giftIndex = body.indexOf("data-gift-card='true'");
+            expect(giftIndex).toBeGreaterThan(-1);
+            expect(body.indexOf(VARIABLES.surveyDeadline)).toBeGreaterThan(-1);
+            expect(body.indexOf(VARIABLES.surveyDeadline)).toBeLessThan(giftIndex);
+            expect(body.indexOf(VARIABLES.rewardDeadline)).toBeGreaterThan(giftIndex);
+            expect(body.indexOf(VARIABLES.rewardDeadline)).toBeLessThan(
+              body.indexOf('<v:roundrect'),
+            );
+            expect(text.indexOf(VARIABLES.surveyDeadline)).toBeGreaterThan(-1);
+            expect(text.indexOf(VARIABLES.rewardDeadline)).toBeGreaterThan(
+              text.indexOf(VARIABLES.surveyDeadline),
+            );
+            expect(text.indexOf(VARIABLES.rewardDeadline)).toBeLessThan(
+              text.indexOf(VARIABLES.surveyLink),
+            );
+            expect(html).toContain(copy.duration);
+            expect(text).toContain(copy.duration);
+          });
+
+          it('removes optional duration, deadlines and name without leaving incomplete copy', () => {
+            const variables = {
+              ...VARIABLES,
+              firstName: '',
+              surveyMinutes: '',
+              surveyDeadline: '',
+              rewardDeadline: '',
+            };
+            const html = renderHtml(variables);
+            const text = renderText(variables);
+
+            expect(html).toContain(`>${copy.greeting}</h1>`);
+            expect(text).toMatch(new RegExp(`^${copy.greeting}\\n\\n`));
+            expect(html).not.toMatch(/\b(?:minutes|minutos|minuten)\./i);
+            expect(text).not.toMatch(/\b(?:minutes|minutos|minuten)\./i);
+            expect(html).not.toMatch(/(?:until|by|até|hasta el|jusqu’au|bis zum)\s*\./i);
+            expect(text).not.toMatch(/(?:until|by|até|hasta el|jusqu’au|bis zum)\s*\./i);
+            expect(text).not.toContain('\n\n\n');
+          });
+
+          it('escapes the name in HTML and ends the signature with a single heart', () => {
+            const html = renderHtml(VARIABLES);
+            const text = renderText(VARIABLES);
+            expect(html).toContain(Handlebars.escapeExpression(VARIABLES.firstName));
+            expect(text).toContain(VARIABLES.firstName);
+            expect(html).toContain(`${copy.closing}<br /><strong>${copy.team}</strong></p>`);
+            expect(text).toContain(`\n\n${copy.closing}\n${copy.team}\n\n--\n`);
+            expect(html.match(/❤️/gu)).toHaveLength(1);
+            expect(text.match(/❤️/gu)).toHaveLength(1);
+          });
+
+          it('explains who can claim the gift in both formats', () => {
+            const html = renderHtml(VARIABLES);
+            const text = renderText(VARIABLES);
+            for (const body of [html, text]) {
+              expect(body).toContain(copy.sameAccount);
+              if (cohort === 'C1') {
+                expect(body).toContain(copy.firstStory);
+              } else {
+                expect(body).toContain(copy.publishedStory);
+              }
+              if (cohort === 'C3') {
+                expect(body).toContain(copy.awaitingStory);
+              }
+            }
           });
         });
       }
     }
+
+    it(`uses distinct invitation subjects and the study close date in reminder subjects for ${locale}`, () => {
+      const invites = COHORTS.map((cohort) => getSurveyCampaignAsset('invite', cohort, locale));
+      const reminders = COHORTS.map((cohort) => getSurveyCampaignAsset('reminder', cohort, locale));
+      expect(new Set(invites.map((asset) => asset.subject)).size).toBe(COHORTS.length);
+      expect(new Set(reminders.map((asset) => asset.subject)).size).toBe(1);
+
+      const renderSubject = Handlebars.compile(reminders[0].subject);
+      expect(renderSubject(VARIABLES)).toContain(VARIABLES.surveyDeadline);
+      expect(renderSubject(VARIABLES)).not.toContain(VARIABLES.rewardDeadline);
+      expect(renderSubject({})).toMatch(/Mythoria|Umfrage/);
+      expect(renderSubject({})).not.toMatch(/\s$/);
+    });
   }
-
-  it('uses a shared reminder subject but a cohort-specific gift card', () => {
-    for (const locale of SURVEY_ASSET_LOCALES) {
-      const reminders = COHORTS.map((c) => getSurveyCampaignAsset('reminder', c, locale));
-      expect(new Set(reminders.map((r) => r.subject)).size).toBe(1);
-      // C1 states the "after your first story" condition; C1 is guaranteed to differ from C2 and C3.
-      const [c1, c2, c3] = reminders;
-      expect(c1.htmlBody).not.toBe(c2.htmlBody);
-      expect(c1.htmlBody).not.toBe(c3.htmlBody);
-      expect(c1.textBody).not.toBe(c2.textBody);
-      expect(c1.textBody).not.toBe(c3.textBody);
-    }
-  });
-
-  it('uses distinct invite copy per cohort', () => {
-    for (const locale of SURVEY_ASSET_LOCALES) {
-      const subjects = COHORTS.map((c) => getSurveyCampaignAsset('invite', c, locale).subject);
-      expect(new Set(subjects).size).toBe(3);
-    }
-    expect(getSurveyCampaignAsset('invite', 'C1', 'en-US').subject).toBe(
-      'Every story needs a first page (and a gift)',
-    );
-  });
-
-  it('tells C1 the gift unlocks after publishing a first story', () => {
-    const c1 = getSurveyCampaignAsset('invite', 'C1', 'en-US').textBody;
-    const c2 = getSurveyCampaignAsset('invite', 'C2', 'en-US').textBody;
-    expect(c1).toContain('once you publish your first story');
-    expect(c2).not.toContain('once you publish your first story');
-  });
-
-  it('words C2 for one or more published stories', () => {
-    const invite = getSurveyCampaignAsset('invite', 'C2', 'en-US');
-    expect(invite.subject).toBe('How did your story end? Tell us, pick a gift');
-    expect(invite.htmlBody).toContain(
-      'A few quick questions about your stories, and a free PDF or audiobook as thanks.',
-    );
-    expect(invite.textBody).toContain(
-      "You've written your first Mythoria story, and maybe a few more. Chapter one (at least): done.",
-    );
-    // Never claim exactly one story: the clause for further stories always follows.
-    expect(invite.textBody).not.toContain('your first Mythoria story. Chapter one');
-    expect(invite.textBody).not.toContain('about your first story');
-    expect(invite.textBody).toContain(
-      'pick a free print-ready PDF or narrated audiobook of one of your published stories.',
-    );
-    const reminder = getSurveyCampaignAsset('reminder', 'C2', 'en-US').textBody;
-    expect(reminder).toContain('of one of your published stories');
-    expect(reminder).not.toContain('of your story.');
-  });
-
-  it('words C3 neutrally for paying customers with zero or many published stories', () => {
-    const invite = getSurveyCampaignAsset('invite', 'C3', 'en-US');
-    expect(invite.subject).toBe("Help write Mythoria's next chapter, gift inside");
-    expect(invite.textBody).toContain(
-      'You made a purchase on Mythoria, and that means a lot. Thank you, truly.',
-    );
-    expect(invite.textBody).toContain(
-      'what made you decide to buy, how it went, and what would make Mythoria better for you.',
-    );
-    expect(invite.textBody).not.toContain("You've created stories");
-    expect(invite.htmlBody).not.toContain("You've created stories");
-    expect(invite.textBody).not.toContain('backed us along the way');
-    expect(invite.textBody).toContain('of one of your stories.');
-    expect(invite.textBody).toContain('No published story yet?');
-    expect(invite.textBody).toContain('the gift unlocks as soon as you publish one');
-    const reminder = getSurveyCampaignAsset('reminder', 'C3', 'en-US').textBody;
-    expect(reminder).toContain('the gift unlocks as soon as you publish one');
-  });
-
-  it('tells C3 recipients in every locale that the gift works without a published story', () => {
-    const phrase: Record<string, string> = {
-      'en-US': 'No published story yet?',
-      'pt-PT': 'Ainda sem história publicada?',
-      'es-ES': '¿Aún no has publicado ninguna?',
-      'fr-FR': "Pas encore d'histoire publiée ?",
-      'de-DE': 'Noch keine Geschichte veröffentlicht?',
-    };
-    for (const locale of SURVEY_ASSET_LOCALES) {
-      for (const kind of ['invite', 'reminder'] as const) {
-        const asset = getSurveyCampaignAsset(kind, 'C3', locale);
-        expect(asset.textBody).toContain(phrase[locale]);
-        expect(asset.htmlBody).toContain(phrase[locale]);
-      }
-    }
-  });
-
-  it('keeps the C2 gift card on the "one of your published stories" pattern in every locale', () => {
-    const phrase: Record<string, string> = {
-      'en-US': 'one of your published stories',
-      'pt-PT': 'de uma das suas histórias publicadas',
-      'es-ES': 'de una de tus historias publicadas',
-      'fr-FR': "l'une de vos histoires publiées",
-      'de-DE': 'einer deiner veröffentlichten Geschichten',
-    };
-    for (const locale of SURVEY_ASSET_LOCALES) {
-      for (const kind of ['invite', 'reminder'] as const) {
-        const asset = getSurveyCampaignAsset(kind, 'C2', locale);
-        expect(asset.textBody).toContain(phrase[locale]);
-      }
-    }
-  });
 });

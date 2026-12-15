@@ -1,6 +1,14 @@
 # Email campaign management
 
-_Last updated: 2026-04-22_
+_Last updated: 2026-12-15_
+
+## Localized campaign templates (2026-12-15)
+
+Run `npx tsx scripts/export-email-templates.ts ./campaign-templates` from Admin with a new output directory. The offline exporter validates and writes 12 JSON files. Each contains five editable assets with a language, subject, HTML and plain text. It never writes to campaign records or starts a send.
+
+The source in `src/lib/campaigns/localized-assets.ts` covers gifts for leads, Christmas, couples, Father's Day, Book Day and unfinished drafts. Use the draft assets with `unfinished_story_drafts` and Book Day with the self-print flow that supplies both PDFs and the printer link. The survey source in `src/lib/surveys/campaign-assets.ts` provides invitations and reminders for each of C1, C2 and C3. Match the study cohort and review the reward conditions before reuse.
+
+Use the Notification Engine version that supplies localized `privacyLink` and the full `physicalAddress` for every audience before publishing the exported assets. Check both email formats with the intended audience variables. Existing campaign records have independent saved copies. Preserve campaign history when creating new campaigns.
 
 ## Overview
 

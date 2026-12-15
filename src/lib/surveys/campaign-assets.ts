@@ -6,7 +6,7 @@
  * Handlebars, so all dynamic values are template variables:
  *
  * `surveyLink`, `surveyDeadline`, `surveyMinutes`, `rewardDeadline`, `privacyLink`,
- * `unsubscribeLink`, `physicalAddress` and (optional) `firstName`.
+ * `termsLink`, `unsubscribeLink`, `physicalAddress` and (optional) `firstName`.
  *
  * Every email (invite and reminder, per cohort) highlights the thank-you gift in a card above
  * the call-to-action. The gift wording is cohort-specific: C1 (no story yet) can only claim it
@@ -27,20 +27,16 @@ export interface SurveyCampaignAsset {
   textBody: string;
 }
 
-/** Copy for one email. `**bold**` markers are rendered as highlighted text in HTML and stripped in text. */
+/** Copy for one email. */
 interface EmailCopy {
   subject: string;
   preheader: string;
-  /** Paragraphs shown before the gift card and the call-to-action button. */
-  before: string[];
+  introduction: string;
   cta: string;
-  /** Paragraphs shown after the call-to-action button. */
-  after: string[];
 }
 
 interface LocaleCopy {
-  /** Greeting word ("Hi", "Olá", ...). */
-  hello: string;
+  greeting: string;
   invite: Record<SurveyCohortKey, EmailCopy>;
   /** Reminder text shared by all cohorts; the gift card below it is cohort-specific. */
   reminder: EmailCopy;
@@ -48,19 +44,21 @@ interface LocaleCopy {
     title: string;
     /** Cohort-specific gift card body; `**bold**` markers become <strong>. */
     body: Record<SurveyCohortKey, string>;
+    /** Contains `{{rewardDeadline}}`; only rendered when a reward deadline is set. */
+    deadline: string;
   };
   /** Sentence stating the actual survey deadline; contains `{{surveyDeadline}}`. */
   deadlineNote: string;
-  signoff: string;
+  durationNote: string;
+  signoff: [closing: string, team: string];
   footer: {
     why: string;
     contact: string;
     privacy: string;
+    terms: string;
     unsubscribe: string;
     rewardTitle: string;
     rewardTerms: string;
-    /** Contains `{{rewardDeadline}}`; only rendered when a reward deadline is set. */
-    rewardDeadline: string;
   };
 }
 
@@ -71,365 +69,284 @@ const SITE_URL = 'https://mythoria.pt';
 
 const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
   'en-US': {
-    hello: 'Hi',
+    greeting: 'Hi{{#if firstName}}, {{firstName}}{{/if}}!',
     invite: {
       C1: {
-        subject: 'Every story needs a first page (and a gift)',
-        preheader: 'Tell us what got in the way. Your first story earns a free PDF or audiobook.',
-        before: [
-          'You opened the book, but the first page is still blank. No judgment: every great story has a slow start.',
-          "We'd love to know what got in the way, so starting is easier for you (and everyone after you). It takes about {{surveyMinutes}} minutes.",
-        ],
-        cta: 'Tell us what happened',
-        after: ['Honest answers help us most: the good, the bad and the "meh".'],
+        subject: 'What would help you start your first story?',
+        preheader: 'Tell us what would make it easier to get started on Mythoria.',
+        introduction:
+          'We’d love to know what would help you get started on your first story on Mythoria.',
+        cta: 'Answer the survey',
       },
       C2: {
-        subject: 'How did your story end? Tell us, pick a gift',
-        preheader:
-          'A few quick questions about your stories, and a free PDF or audiobook as thanks.',
-        before: [
-          "You've written your first Mythoria story, and maybe a few more. Chapter one (at least): done.",
-          "Now we're curious how it went: what you loved, what fell flat, and what would bring you back for a sequel. It takes about {{surveyMinutes}} minutes.",
-        ],
-        cta: 'Share how it went',
-        after: ['Honest answers help us most: the good, the bad and the "meh".'],
+        subject: 'How did creating your story go?',
+        preheader: 'Tell us what worked and what we could make easier.',
+        introduction:
+          'You’ve published a story on Mythoria. How did creating it go? Tell us what worked and what we could make easier.',
+        cta: 'Answer the survey',
       },
       C3: {
-        subject: "Help write Mythoria's next chapter, gift inside",
-        preheader: 'Help shape what comes next, and pick a free PDF or audiobook as thanks.',
-        before: [
-          'You made a purchase on Mythoria, and that means a lot. Thank you, truly.',
-          "Now we'd love your help writing our next chapter: what made you decide to buy, how it went, and what would make Mythoria better for you. It takes about {{surveyMinutes}} minutes.",
-        ],
-        cta: 'Help write the next chapter',
-        after: [
-          'Your answers go straight to the people building Mythoria. Good, bad or "meh", we want to hear it.',
-        ],
+        subject: 'How was your purchase on Mythoria?',
+        preheader: 'Tell us what you chose and how the purchase went.',
+        introduction:
+          'Thank you for your purchase on Mythoria. We’d love to know why you chose it, how it went and what we could improve.',
+        cta: 'Answer the survey',
       },
     },
     reminder: {
-      subject: 'Final chapter: your gift closes soon',
-      preheader: 'Your free PDF or audiobook is one short survey away.',
-      before: [
-        'Plot twist: our survey is still open, but not for long.',
-        "Already started? Your answers are saved, so you can pick up right where you left off. Haven't started yet? It takes about {{surveyMinutes}} minutes.",
-      ],
+      subject: 'Your Mythoria survey{{#if surveyDeadline}} closes on {{surveyDeadline}}{{/if}}',
+      preheader: 'You can return to your survey and pick up where you left off.',
+      introduction:
+        'You can still answer the Mythoria survey. If you’ve already started, your answers are saved.',
       cta: 'Open my survey',
-      after: ['Honest answers help us most: the good, the bad and the "meh".'],
     },
     gift: {
-      title: 'Your thank-you gift',
+      title: 'A gift for taking part',
       body: {
-        C1: 'Finish the survey and, once you publish your first story, pick a free **print-ready PDF** or **narrated audiobook** of it. On us.',
-        C2: 'Finish the survey and pick a free **print-ready PDF** or **narrated audiobook** of one of your published stories. On us.',
-        C3: 'Finish the survey and pick a free **print-ready PDF** or **narrated audiobook** of one of your stories. No published story yet? No rush: the gift unlocks as soon as you publish one. On us.',
+        C1: 'Complete the survey and publish your first story. You can then choose a free **print-ready PDF** or **narrated audiobook** of that story.',
+        C2: 'Complete the survey to choose a free **print-ready PDF** or **narrated audiobook** of one of your published stories.',
+        C3: 'Complete the survey to choose a free **print-ready PDF** or **narrated audiobook** of one of your published stories. If you haven’t published a story yet, publish one before claiming your gift.',
       },
+      deadline: 'Claim your gift by {{rewardDeadline}}.',
     },
-    deadlineNote: 'The survey is open until {{surveyDeadline}}.',
-    signoff: 'The Mythoria Team',
+    deadlineNote: 'Submit your answers by {{surveyDeadline}}.',
+    durationNote: 'It takes about {{surveyMinutes}} minutes.',
+    signoff: ['Warmly,', 'The Mythoria Team ❤️'],
     footer: {
-      why: "You're receiving this email because you have a Mythoria account.",
+      why: 'You received this email because you have a Mythoria account.',
       contact: 'Questions? Write to',
-      privacy: 'Privacy policy',
-      unsubscribe: 'Unsubscribe or change email preferences',
+      privacy: 'Privacy Policy',
+      terms: 'Terms and Conditions',
+      unsubscribe: 'Unsubscribe from marketing emails',
       rewardTitle: 'About the gift',
       rewardTerms:
-        "One gift per person. After you complete the survey, you can choose one free print-ready PDF or one audiobook of an eligible published story in your Mythoria account. The gift doesn't depend on what you answer.",
-      rewardDeadline: 'Please claim it by {{rewardDeadline}}.',
+        'One gift per person, for an eligible story published in the same Mythoria account. Your answers don’t affect your eligibility. The gift is free and uses none of your balance.',
     },
   },
 
   'pt-PT': {
-    hello: 'Olá',
+    greeting: 'Olá{{#if firstName}}, {{firstName}}{{/if}}!',
     invite: {
       C1: {
-        subject: 'Cada história precisa de uma primeira página (e de uma oferta)',
-        preheader:
-          'Conte-nos o que se atravessou no caminho. A sua primeira história ganha um PDF ou audiolivro grátis.',
-        before: [
-          'Abriu o livro, mas a primeira página continua em branco. Sem problema: muitas grandes histórias têm um início lento.',
-          'Gostávamos de saber o que se atravessou no caminho, para tornar o começo mais fácil para si (e para todos os que vierem depois). Demora cerca de {{surveyMinutes}} minutos.',
-        ],
-        cta: 'Contar o que aconteceu',
-        after: ['Respostas sinceras são as que mais nos ajudam: o bom, o mau e o "assim-assim".'],
+        subject: 'O que lhe faltou para começar a sua primeira história?',
+        preheader: 'Conte-nos o que tornaria mais fácil começar na Mythoria.',
+        introduction:
+          'Gostávamos de saber o que lhe faltou para começar a sua primeira história na Mythoria.',
+        cta: 'Responder ao inquérito',
       },
       C2: {
-        subject: 'Como acabou a sua história? Conte-nos e escolha uma oferta',
-        preheader:
-          'Umas perguntas rápidas sobre as suas histórias e um PDF ou audiolivro grátis como agradecimento.',
-        before: [
-          'Já escreveu a sua primeira história na Mythoria, e talvez mais algumas. Capítulo um (pelo menos): concluído.',
-          'Agora estamos curiosos para saber como correu: o que adorou, o que ficou aquém e o que lhe daria vontade de voltar para uma sequela. Demora cerca de {{surveyMinutes}} minutos.',
-        ],
-        cta: 'Contar como correu',
-        after: ['Respostas sinceras são as que mais nos ajudam: o bom, o mau e o "assim-assim".'],
+        subject: 'Como correu a criação da sua história?',
+        preheader: 'Conte-nos do que mais gostou e o que podemos melhorar.',
+        introduction:
+          'Já publicou uma história na Mythoria. Conte-nos do que mais gostou ao criá-la e o que podemos tornar mais simples.',
+        cta: 'Responder ao inquérito',
       },
       C3: {
-        subject: 'Ajude a escrever o próximo capítulo da Mythoria (com oferta)',
-        preheader:
-          'Ajude a moldar o que vem a seguir e escolha um PDF ou audiolivro grátis como agradecimento.',
-        before: [
-          'Fez uma compra na Mythoria, e isso significa muito para nós. Obrigado, a sério.',
-          'Agora gostávamos da sua ajuda para escrever o nosso próximo capítulo: o que o levou a comprar, como correu e o que tornaria a Mythoria melhor para si. Demora cerca de {{surveyMinutes}} minutos.',
-        ],
-        cta: 'Escrever o próximo capítulo',
-        after: [
-          'As suas respostas chegam diretamente a quem constrói a Mythoria. Bom, mau ou "assim-assim", queremos ouvir.',
-        ],
+        subject: 'Como correu a sua compra na Mythoria?',
+        preheader: 'Conte-nos o que escolheu e como correu a compra.',
+        introduction:
+          'Agradecemos a sua compra na Mythoria. Gostávamos de saber o que motivou a sua escolha, como correu a compra e o que podemos melhorar.',
+        cta: 'Responder ao inquérito',
       },
     },
     reminder: {
-      subject: 'Último capítulo: a sua oferta termina em breve',
-      preheader: 'O seu PDF ou audiolivro grátis está à distância de um inquérito curto.',
-      before: [
-        'Reviravolta na história: o nosso inquérito ainda está aberto, mas não por muito tempo.',
-        'Já começou? As suas respostas ficaram guardadas, por isso pode continuar exatamente onde parou. Ainda não começou? Demora cerca de {{surveyMinutes}} minutos.',
-      ],
+      subject: 'O seu inquérito Mythoria{{#if surveyDeadline}} termina a {{surveyDeadline}}{{/if}}',
+      preheader: 'Pode voltar ao inquérito e continuar onde ficou.',
+      introduction:
+        'Ainda pode responder ao inquérito da Mythoria. Se já começou, as suas respostas ficaram guardadas.',
       cta: 'Abrir o meu inquérito',
-      after: ['Respostas sinceras são as que mais nos ajudam: o bom, o mau e o "assim-assim".'],
     },
     gift: {
-      title: 'A sua oferta de agradecimento',
+      title: 'Uma oferta para agradecer a sua participação',
       body: {
-        C1: 'Conclua o inquérito e, assim que publicar a sua primeira história, escolha para ela um **PDF pronto a imprimir** ou um **audiolivro narrado**, grátis. Oferta nossa.',
-        C2: 'Conclua o inquérito e escolha um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias publicadas, grátis. Oferta nossa.',
-        C3: 'Conclua o inquérito e escolha um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias, grátis. Ainda sem história publicada? Sem pressa: a oferta fica disponível assim que publicar uma. Oferta nossa.',
+        C1: 'Conclua o inquérito e publique a sua primeira história. Depois, pode escolher gratuitamente um **PDF pronto a imprimir** ou um **audiolivro narrado** dessa história.',
+        C2: 'Conclua o inquérito para escolher gratuitamente um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias publicadas.',
+        C3: 'Conclua o inquérito para escolher gratuitamente um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias publicadas. Se ainda não publicou nenhuma, publique uma antes de pedir a oferta.',
       },
+      deadline: 'Pode pedir a oferta até {{rewardDeadline}}.',
     },
-    deadlineNote: 'O inquérito está aberto até {{surveyDeadline}}.',
-    signoff: 'A Equipa Mythoria',
+    deadlineNote: 'Envie as suas respostas até {{surveyDeadline}}.',
+    durationNote: 'Demora cerca de {{surveyMinutes}} minutos.',
+    signoff: ['Com carinho,', 'A equipa Mythoria ❤️'],
     footer: {
-      why: 'Está a receber este email porque tem uma conta na Mythoria.',
-      contact: 'Dúvidas? Escreva para',
-      privacy: 'Política de privacidade',
-      unsubscribe: 'Cancelar subscrição ou alterar preferências de email',
+      why: 'Recebeu este email porque tem uma conta na Mythoria.',
+      contact: 'Tem dúvidas? Escreva-nos para',
+      privacy: 'Política de Privacidade',
+      terms: 'Termos e Condições',
+      unsubscribe: 'Cancelar a subscrição de emails de marketing',
       rewardTitle: 'Sobre a oferta',
       rewardTerms:
-        'Uma oferta por pessoa. Depois de concluir o inquérito, pode escolher um PDF pronto a imprimir ou um audiolivro grátis de uma história publicada e elegível da sua conta Mythoria. A oferta não depende das suas respostas.',
-      rewardDeadline: 'Reclame-a até {{rewardDeadline}}.',
+        'Uma oferta por pessoa, para uma história elegível publicada na mesma conta Mythoria. A oferta não depende das suas respostas. A oferta é gratuita e não usa o seu saldo.',
     },
   },
 
   'es-ES': {
-    hello: 'Hola',
+    greeting: '¡Hola{{#if firstName}}, {{firstName}}{{/if}}!',
     invite: {
       C1: {
-        subject: 'Toda historia necesita una primera página (y un regalo)',
-        preheader:
-          'Cuéntanos qué se interpuso en el camino. Tu primera historia gana un PDF o audiolibro gratis.',
-        before: [
-          'Abriste el libro, pero la primera página sigue en blanco. Sin problema: muchas grandes historias empiezan despacio.',
-          'Nos encantaría saber qué se interpuso en el camino, para que empezar sea más fácil para ti (y para quien venga después). Te llevará unos {{surveyMinutes}} minutos.',
-        ],
-        cta: 'Contar qué pasó',
-        after: [
-          'Las respuestas sinceras son las que más nos ayudan: lo bueno, lo malo y lo "regular".',
-        ],
+        subject: '¿Qué te ayudaría a empezar tu primera historia?',
+        preheader: 'Cuéntanos qué te facilitaría empezar en Mythoria.',
+        introduction:
+          'Nos gustaría saber qué te ayudaría a empezar tu primera historia en Mythoria.',
+        cta: 'Responder a la encuesta',
       },
       C2: {
-        subject: '¿Cómo terminó tu historia? Cuéntanos y elige un regalo',
-        preheader:
-          'Unas preguntas rápidas sobre tus historias y un PDF o audiolibro gratis como agradecimiento.',
-        before: [
-          'Ya has escrito tu primera historia en Mythoria, y quizá alguna más. Capítulo uno (por lo menos): hecho.',
-          'Ahora tenemos curiosidad por saber cómo fue: qué te encantó, qué se quedó corto y qué te haría volver para una secuela. Te llevará unos {{surveyMinutes}} minutos.',
-        ],
-        cta: 'Contar cómo fue',
-        after: [
-          'Las respuestas sinceras son las que más nos ayudan: lo bueno, lo malo y lo "regular".',
-        ],
+        subject: '¿Qué tal fue crear tu historia?',
+        preheader: 'Cuéntanos qué te gustó y qué podemos mejorar.',
+        introduction:
+          'Ya has publicado una historia en Mythoria. Cuéntanos qué te gustó al crearla y qué podríamos hacer más fácil.',
+        cta: 'Responder a la encuesta',
       },
       C3: {
-        subject: 'Ayúdanos a escribir el próximo capítulo de Mythoria (con regalo)',
-        preheader:
-          'Ayúdanos a dar forma a lo que viene y elige un PDF o audiolibro gratis como agradecimiento.',
-        before: [
-          'Has hecho una compra en Mythoria, y eso significa mucho para nosotros. Gracias, de verdad.',
-          'Ahora nos encantaría que nos ayudaras a escribir nuestro próximo capítulo: qué te hizo decidirte a comprar, cómo fue y qué haría que Mythoria fuera mejor para ti. Te llevará unos {{surveyMinutes}} minutos.',
-        ],
-        cta: 'Escribir el próximo capítulo',
-        after: [
-          'Tus respuestas llegan directamente a quienes construyen Mythoria. Bueno, malo o "regular", queremos oírlo.',
-        ],
+        subject: '¿Qué tal fue tu compra en Mythoria?',
+        preheader: 'Cuéntanos qué elegiste y cómo te fue con la compra.',
+        introduction:
+          'Gracias por tu compra en Mythoria. Nos gustaría saber por qué la elegiste, cómo te fue y qué podríamos mejorar.',
+        cta: 'Responder a la encuesta',
       },
     },
     reminder: {
-      subject: 'Último capítulo: tu regalo cierra pronto',
-      preheader: 'Tu PDF o audiolibro gratis está a una encuesta corta de distancia.',
-      before: [
-        'Giro de guion: nuestra encuesta sigue abierta, pero no por mucho tiempo.',
-        '¿Ya empezaste? Tus respuestas están guardadas, así que puedes seguir justo donde lo dejaste. ¿Aún no? Te llevará unos {{surveyMinutes}} minutos.',
-      ],
+      subject: 'Tu encuesta de Mythoria{{#if surveyDeadline}} cierra el {{surveyDeadline}}{{/if}}',
+      preheader: 'Puedes volver a la encuesta y seguir donde la dejaste.',
+      introduction:
+        'Todavía puedes responder a la encuesta de Mythoria. Si ya empezaste, tus respuestas están guardadas.',
       cta: 'Abrir mi encuesta',
-      after: [
-        'Las respuestas sinceras son las que más nos ayudan: lo bueno, lo malo y lo "regular".',
-      ],
     },
     gift: {
-      title: 'Tu regalo de agradecimiento',
+      title: 'Un regalo por participar',
       body: {
-        C1: 'Completa la encuesta y, en cuanto publiques tu primera historia, elige para ella un **PDF listo para imprimir** o un **audiolibro narrado** gratis. Invita la casa.',
-        C2: 'Completa la encuesta y elige un **PDF listo para imprimir** o un **audiolibro narrado** gratis de una de tus historias publicadas. Invita la casa.',
-        C3: 'Completa la encuesta y elige un **PDF listo para imprimir** o un **audiolibro narrado** gratis de una de tus historias. ¿Aún no has publicado ninguna? Sin prisa: el regalo se desbloquea en cuanto publiques una. Invita la casa.',
+        C1: 'Completa la encuesta y publica tu primera historia. Después podrás elegir gratis un **PDF listo para imprimir** o un **audiolibro narrado** de esa historia.',
+        C2: 'Completa la encuesta y elige gratis un **PDF listo para imprimir** o un **audiolibro narrado** de una de tus historias publicadas.',
+        C3: 'Completa la encuesta y elige gratis un **PDF listo para imprimir** o un **audiolibro narrado** de una de tus historias publicadas. Si aún no has publicado ninguna, publica una antes de pedir tu regalo.',
       },
+      deadline: 'Puedes pedir tu regalo hasta el {{rewardDeadline}}.',
     },
-    deadlineNote: 'La encuesta está abierta hasta el {{surveyDeadline}}.',
-    signoff: 'El equipo de Mythoria',
+    deadlineNote: 'Envía tus respuestas hasta el {{surveyDeadline}}.',
+    durationNote: 'Te llevará unos {{surveyMinutes}} minutos.',
+    signoff: ['Con cariño,', 'El equipo de Mythoria ❤️'],
     footer: {
-      why: 'Recibes este correo porque tienes una cuenta en Mythoria.',
-      contact: '¿Dudas? Escríbenos a',
+      why: 'Has recibido este correo porque tienes una cuenta en Mythoria.',
+      contact: '¿Tienes dudas? Escríbenos a',
       privacy: 'Política de privacidad',
-      unsubscribe: 'Darte de baja o cambiar tus preferencias de correo',
+      terms: 'Términos y condiciones',
+      unsubscribe: 'Darte de baja de los correos comerciales',
       rewardTitle: 'Sobre el regalo',
       rewardTerms:
-        'Un regalo por persona. Al completar la encuesta, puedes elegir un PDF listo para imprimir o un audiolibro gratis de una historia publicada de tu cuenta de Mythoria que cumpla los requisitos. El regalo no depende de tus respuestas.',
-      rewardDeadline: 'Reclámalo antes del {{rewardDeadline}}.',
+        'Un regalo por persona, para una historia que cumpla los requisitos y esté publicada en la misma cuenta de Mythoria. El regalo no depende de tus respuestas. Es gratis y no utiliza tu saldo.',
     },
   },
 
   'fr-FR': {
-    hello: 'Bonjour',
+    greeting: 'Bonjour{{#if firstName}}, {{firstName}}{{/if}} !',
     invite: {
       C1: {
-        subject: 'Toute histoire commence par une première page (et un cadeau)',
-        preheader:
-          "Dites-nous ce qui s'est mis en travers du chemin. Votre première histoire vous vaut un PDF ou un livre audio offert.",
-        before: [
-          'Vous avez ouvert le livre, mais la première page est encore blanche. Pas de souci : les plus belles histoires commencent parfois lentement.',
-          "Nous aimerions savoir ce qui s'est mis en travers du chemin, pour rendre les débuts plus simples pour vous (et pour tous ceux qui suivront). Cela prend environ {{surveyMinutes}} minutes.",
-        ],
-        cta: "Raconter ce qui s'est passé",
-        after: ['Les réponses sincères nous aident le plus : le bon, le moins bon et le « bof ».'],
+        subject: 'Qu’est-ce qui vous aiderait à commencer votre première histoire ?',
+        preheader: 'Dites-nous ce qui vous aiderait à vous lancer sur Mythoria.',
+        introduction:
+          'Nous aimerions savoir ce qui vous aiderait à commencer votre première histoire sur Mythoria.',
+        cta: 'Répondre au questionnaire',
       },
       C2: {
-        subject: "Comment s'est terminée votre histoire ? Racontez-nous, choisissez un cadeau",
-        preheader:
-          'Quelques questions rapides sur vos histoires, et un PDF ou un livre audio offert en remerciement.',
-        before: [
-          'Vous avez écrit votre première histoire Mythoria, et peut-être quelques autres. Chapitre un (au moins) : terminé.',
-          "Nous sommes curieux de savoir comment ça s'est passé : ce que vous avez adoré, ce qui est tombé à plat, et ce qui vous donnerait envie de revenir pour une suite. Cela prend environ {{surveyMinutes}} minutes.",
-        ],
-        cta: 'Partager mon ressenti',
-        after: ['Les réponses sincères nous aident le plus : le bon, le moins bon et le « bof ».'],
+        subject: 'Comment s’est passée la création de votre histoire ?',
+        preheader: 'Dites-nous ce qui vous a plu et ce que nous pouvons améliorer.',
+        introduction:
+          'Vous avez publié une histoire sur Mythoria. Dites-nous ce qui vous a plu en la créant et ce que nous pourrions simplifier.',
+        cta: 'Répondre au questionnaire',
       },
       C3: {
-        subject: 'Aidez-nous à écrire le prochain chapitre de Mythoria (cadeau à la clé)',
-        preheader:
-          'Aidez-nous à imaginer la suite et choisissez un PDF ou un livre audio offert en remerciement.',
-        before: [
-          'Vous avez fait un achat sur Mythoria, et cela compte beaucoup pour nous. Merci, sincèrement.',
-          "Nous aimerions maintenant votre aide pour écrire notre prochain chapitre : ce qui vous a décidé à acheter, comment cela s'est passé, et ce qui améliorerait Mythoria pour vous. Cela prend environ {{surveyMinutes}} minutes.",
-        ],
-        cta: 'Écrire le prochain chapitre',
-        after: [
-          "Vos réponses arrivent directement à l'équipe qui construit Mythoria. Bon, moins bon ou « bof », nous voulons tout savoir.",
-        ],
+        subject: 'Comment s’est passé votre achat sur Mythoria ?',
+        preheader: 'Dites-nous ce que vous avez choisi et comment s’est passé votre achat.',
+        introduction:
+          'Merci pour votre achat sur Mythoria. Dites-nous ce qui a motivé votre choix, comment s’est passé votre achat et ce que nous pourrions améliorer.',
+        cta: 'Répondre au questionnaire',
       },
     },
     reminder: {
-      subject: 'Dernier chapitre : votre cadeau, plus pour longtemps',
-      preheader: "Votre PDF ou livre audio offert n'est qu'à un court questionnaire.",
-      before: [
-        'Rebondissement : notre questionnaire est encore ouvert, mais plus pour longtemps.',
-        'Déjà commencé ? Vos réponses sont enregistrées : vous pouvez reprendre exactement là où vous en étiez. Pas encore commencé ? Cela prend environ {{surveyMinutes}} minutes.',
-      ],
+      subject:
+        'Votre questionnaire Mythoria{{#if surveyDeadline}} se termine le {{surveyDeadline}}{{/if}}',
+      preheader: 'Vous pouvez rouvrir votre questionnaire et reprendre là où vous en étiez.',
+      introduction:
+        'Vous pouvez encore répondre au questionnaire Mythoria. Si vous avez déjà commencé, vos réponses ont été enregistrées.',
       cta: 'Ouvrir mon questionnaire',
-      after: ['Les réponses sincères nous aident le plus : le bon, le moins bon et le « bof ».'],
     },
     gift: {
-      title: 'Votre cadeau de remerciement',
+      title: 'Un cadeau pour vous remercier',
       body: {
-        C1: "Terminez le questionnaire et, dès que vous aurez publié votre première histoire, choisissez pour elle un **PDF prêt à imprimer** ou un **livre audio narré** offert. C'est cadeau.",
-        C2: "Terminez le questionnaire et choisissez un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l'une de vos histoires publiées. C'est cadeau.",
-        C3: "Terminez le questionnaire et choisissez un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l'une de vos histoires. Pas encore d'histoire publiée ? Pas de souci : le cadeau se débloque dès que vous en publiez une. C'est cadeau.",
+        C1: 'Terminez le questionnaire et publiez votre première histoire. Vous pourrez alors choisir un **PDF prêt à imprimer** ou un **livre audio narré** de cette histoire, offert par Mythoria.',
+        C2: 'Terminez le questionnaire pour choisir un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l’une de vos histoires publiées.',
+        C3: 'Terminez le questionnaire pour choisir un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l’une de vos histoires publiées. Si vous n’en avez pas encore publié, publiez-en une avant de demander votre cadeau.',
       },
+      deadline: 'Vous pouvez demander votre cadeau jusqu’au {{rewardDeadline}}.',
     },
-    deadlineNote: "Le questionnaire est ouvert jusqu'au {{surveyDeadline}}.",
-    signoff: "L'équipe Mythoria",
+    deadlineNote: 'Envoyez vos réponses au plus tard le {{surveyDeadline}}.',
+    durationNote: 'Comptez environ {{surveyMinutes}} minutes.',
+    signoff: ['Chaleureusement,', 'L’équipe Mythoria ❤️'],
     footer: {
-      why: 'Vous recevez cet e-mail car vous avez un compte Mythoria.',
-      contact: 'Une question ? Écrivez à',
+      why: 'Vous avez reçu cet e-mail parce que vous avez un compte Mythoria.',
+      contact: 'Une question ? Écrivez-nous à',
       privacy: 'Politique de confidentialité',
-      unsubscribe: 'Se désabonner ou modifier ses préférences e-mail',
+      terms: 'Conditions générales',
+      unsubscribe: 'Se désabonner des e-mails marketing',
       rewardTitle: 'À propos du cadeau',
       rewardTerms:
-        'Un cadeau par personne. Une fois le questionnaire terminé, vous pouvez choisir un PDF prêt à imprimer ou un livre audio offert pour une histoire publiée et éligible de votre compte Mythoria. Le cadeau ne dépend pas de vos réponses.',
-      rewardDeadline: 'À réclamer avant le {{rewardDeadline}}.',
+        'Un cadeau par personne, pour une histoire éligible publiée sur le même compte Mythoria. Vos réponses n’ont aucune incidence sur le cadeau. Il est gratuit et votre solde n’est pas débité.',
     },
   },
 
   'de-DE': {
-    hello: 'Hallo',
+    greeting: 'Hallo{{#if firstName}}, {{firstName}}{{/if}}!',
     invite: {
       C1: {
-        subject: 'Jede Geschichte braucht eine erste Seite (und ein Geschenk)',
-        preheader:
-          'Sag uns, was dazwischengekommen ist. Für deine erste Geschichte gibt es ein kostenloses PDF oder Hörbuch.',
-        before: [
-          'Du hast das Buch aufgeschlagen, aber die erste Seite ist noch leer. Kein Problem: Viele große Geschichten fangen langsam an.',
-          'Wir würden gern wissen, was dir dazwischengekommen ist, damit der Start für dich (und alle nach dir) leichter wird. Das dauert etwa {{surveyMinutes}} Minuten.',
-        ],
-        cta: 'Erzähl uns, was los war',
-        after: [
-          'Ehrliche Antworten helfen uns am meisten: das Gute, das Schlechte und das „Na ja“.',
-        ],
+        subject: 'Was würde dir beim Start deiner ersten Geschichte helfen?',
+        preheader: 'Sag uns, was dir den Einstieg bei Mythoria erleichtern würde.',
+        introduction:
+          'Wir würden gern wissen, was dir helfen würde, deine erste Geschichte bei Mythoria zu beginnen.',
+        cta: 'Umfrage beantworten',
       },
       C2: {
-        subject: 'Wie ist deine Geschichte ausgegangen? Erzähl’s uns, wähl ein Geschenk',
-        preheader:
-          'Ein paar schnelle Fragen zu deinen Geschichten und als Dankeschön ein kostenloses PDF oder Hörbuch.',
-        before: [
-          'Du hast deine erste Mythoria-Geschichte geschrieben, und vielleicht noch ein paar mehr. Kapitel eins (mindestens): erledigt.',
-          'Jetzt sind wir neugierig, wie es war: was du geliebt hast, was nicht gezündet hat und was dich für eine Fortsetzung zurückbringen würde. Das dauert etwa {{surveyMinutes}} Minuten.',
-        ],
-        cta: 'Erzähl uns, wie es war',
-        after: [
-          'Ehrliche Antworten helfen uns am meisten: das Gute, das Schlechte und das „Na ja“.',
-        ],
+        subject: 'Wie war es, deine Geschichte zu erstellen?',
+        preheader: 'Sag uns, was dir gefallen hat und was wir verbessern können.',
+        introduction:
+          'Du hast eine Geschichte bei Mythoria veröffentlicht. Erzähl uns, was dir beim Erstellen gefallen hat und was wir einfacher machen können.',
+        cta: 'Umfrage beantworten',
       },
       C3: {
-        subject: 'Schreib das nächste Mythoria-Kapitel mit (mit Geschenk)',
-        preheader:
-          'Gestalte mit, was als Nächstes kommt, und wähl als Dankeschön ein kostenloses PDF oder Hörbuch.',
-        before: [
-          'Du hast bei Mythoria eingekauft, und das bedeutet uns viel. Danke, wirklich.',
-          'Jetzt hätten wir gern deine Hilfe beim nächsten Kapitel: was dich zum Kauf bewogen hat, wie es gelaufen ist und was Mythoria für dich besser machen würde. Das dauert etwa {{surveyMinutes}} Minuten.',
-        ],
-        cta: 'Das nächste Kapitel mitschreiben',
-        after: [
-          'Deine Antworten landen direkt bei den Leuten, die Mythoria bauen. Gut, schlecht oder „na ja“: Wir wollen es hören.',
-        ],
+        subject: 'Wie ist dein Kauf bei Mythoria gelaufen?',
+        preheader: 'Sag uns, was du gewählt hast und wie der Kauf gelaufen ist.',
+        introduction:
+          'Danke für deinen Kauf bei Mythoria. Erzähl uns, warum du dich dafür entschieden hast, wie der Kauf lief und was wir verbessern können.',
+        cta: 'Umfrage beantworten',
       },
     },
     reminder: {
-      subject: 'Letztes Kapitel: Dein Geschenk wartet nicht mehr lange',
-      preheader: 'Dein kostenloses PDF oder Hörbuch ist nur eine kurze Umfrage entfernt.',
-      before: [
-        'Plot-Twist: Unsere Umfrage ist noch offen, aber nicht mehr lange.',
-        'Schon angefangen? Deine Antworten sind gespeichert, du machst einfach da weiter, wo du aufgehört hast. Noch nicht angefangen? Das dauert etwa {{surveyMinutes}} Minuten.',
-      ],
-      cta: 'Zu meiner Umfrage',
-      after: ['Ehrliche Antworten helfen uns am meisten: das Gute, das Schlechte und das „Na ja“.'],
+      subject:
+        'Deine Mythoria-Umfrage{{#if surveyDeadline}} läuft bis zum {{surveyDeadline}}{{/if}}',
+      preheader: 'Du kannst zur Umfrage zurückkehren und dort weitermachen, wo du aufgehört hast.',
+      introduction:
+        'Du kannst die Mythoria-Umfrage noch beantworten. Wenn du schon angefangen hast, sind deine Antworten gespeichert.',
+      cta: 'Meine Umfrage öffnen',
     },
     gift: {
-      title: 'Dein Dankeschön',
+      title: 'Ein Geschenk als Dankeschön',
       body: {
-        C1: 'Schließ die Umfrage ab und wähl, sobald du deine erste Geschichte veröffentlicht hast, ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** davon. Geht auf uns.',
-        C2: 'Schließ die Umfrage ab und wähl ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** einer deiner veröffentlichten Geschichten. Geht auf uns.',
-        C3: 'Schließ die Umfrage ab und wähl ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** einer deiner Geschichten. Noch keine Geschichte veröffentlicht? Kein Stress: Das Geschenk wird freigeschaltet, sobald du eine veröffentlichst. Geht auf uns.',
+        C1: 'Schließe die Umfrage ab und veröffentliche deine erste Geschichte. Danach kannst du ein kostenloses **druckfertiges PDF** oder **eingesprochenes Hörbuch** dieser Geschichte auswählen.',
+        C2: 'Schließe die Umfrage ab, um ein kostenloses **druckfertiges PDF** oder **eingesprochenes Hörbuch** einer deiner veröffentlichten Geschichten auszuwählen.',
+        C3: 'Schließe die Umfrage ab, um ein kostenloses **druckfertiges PDF** oder **eingesprochenes Hörbuch** einer deiner veröffentlichten Geschichten auszuwählen. Falls du noch keine Geschichte veröffentlicht hast, kannst du dein Geschenk nach der ersten Veröffentlichung einlösen.',
       },
+      deadline: 'Du kannst dein Geschenk bis zum {{rewardDeadline}} einlösen.',
     },
-    deadlineNote: 'Die Umfrage ist bis zum {{surveyDeadline}} geöffnet.',
-    signoff: 'Dein Mythoria-Team',
+    deadlineNote: 'Sende deine Antworten bis zum {{surveyDeadline}} ab.',
+    durationNote: 'Das dauert etwa {{surveyMinutes}} Minuten.',
+    signoff: ['Herzliche Grüße', 'Dein Mythoria-Team ❤️'],
     footer: {
-      why: 'Du erhältst diese E-Mail, weil du ein Mythoria-Konto hast.',
-      contact: 'Fragen? Schreib an',
+      why: 'Du hast diese E-Mail erhalten, weil du ein Mythoria-Konto hast.',
+      contact: 'Hast du Fragen? Schreib uns an',
       privacy: 'Datenschutzerklärung',
-      unsubscribe: 'Abmelden oder E-Mail-Einstellungen ändern',
+      terms: 'Allgemeine Geschäftsbedingungen',
+      unsubscribe: 'Werbe-E-Mails abbestellen',
       rewardTitle: 'Zum Geschenk',
       rewardTerms:
-        'Ein Geschenk pro Person. Nach Abschluss der Umfrage kannst du ein kostenloses druckfertiges PDF oder ein Hörbuch einer berechtigten, veröffentlichten Geschichte aus deinem Mythoria-Konto wählen. Das Geschenk hängt nicht von deinen Antworten ab.',
-      rewardDeadline: 'Bitte löse es bis zum {{rewardDeadline}} ein.',
+        'Ein Geschenk pro Person, für eine berechtigte Geschichte, die im selben Mythoria-Konto veröffentlicht wurde. Deine Antworten haben keinen Einfluss auf das Geschenk. Es ist kostenlos und dein Guthaben wird nicht belastet.',
     },
   },
 };
@@ -452,14 +369,6 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/** `**bold**` → highlighted inline text (body paragraphs). */
-function toHtmlInline(value: string): string {
-  return escapeHtml(value).replace(
-    /\*\*(.+?)\*\*/g,
-    `<span style='background-color: #fff1bf; color: #143b57; font-weight: 700;'>$1</span>`,
-  );
-}
-
 /** `**bold**` → plain <strong> (inside the gift card, which already has a tinted background). */
 function toHtmlStrong(value: string): string {
   return escapeHtml(value).replace(
@@ -477,12 +386,8 @@ function toRawHandlebars(value: string): string {
   return value.replace(/\{\{\s*([A-Za-z][A-Za-z0-9]*)\s*\}\}/g, '{{{$1}}}');
 }
 
-function greetingTemplate(hello: string): string {
-  return `{{#if firstName}}${hello} {{firstName}},{{else}}${hello},{{/if}}`;
-}
-
 function paragraphHtml(text: string, marginTop = 14): string {
-  return `<p style='margin: ${marginTop}px 0 0 0; font-family: ${FONT_BODY}; font-size: 16px; line-height: 1.7; color: ${COLOR_TEXT};'>${toHtmlInline(text)}</p>`;
+  return `<p style='margin: ${marginTop}px 0 0 0; font-family: ${FONT_BODY}; font-size: 16px; line-height: 1.7; color: ${COLOR_TEXT};'>${escapeHtml(text)}</p>`;
 }
 
 function renderHtml(
@@ -491,12 +396,8 @@ function renderHtml(
   email: EmailCopy,
   giftBody: string,
 ): string {
-  const { footer } = copy;
+  const { footer, gift, signoff } = copy;
   const lang = locale.split('-')[0];
-  const before = email.before.map((p) => paragraphHtml(p)).join('\n                ');
-  const after = [...email.after, copy.deadlineNote]
-    .map((p) => paragraphHtml(p))
-    .join('\n                ');
 
   return `<!DOCTYPE html>
 <html lang='${lang}' xmlns:v='urn:schemas-microsoft-com:vml' xmlns:o='urn:schemas-microsoft-com:office:office'>
@@ -524,15 +425,17 @@ function renderHtml(
           <table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='width: 100%; max-width: 600px; background-color: #ffffff; border: 1px solid ${COLOR_BORDER};'>
             <tr>
               <td align='center' class='desktop-pad' style='padding: 28px 16px 8px 16px;'>
-                <a href='${SITE_URL}' target='_blank'>
+                <a href='${SITE_URL}/${locale}' target='_blank'>
                   <img src='${LOGO_URL}' width='180' alt='Mythoria' style='width: 180px; max-width: 100%;' />
                 </a>
               </td>
             </tr>
             <tr>
               <td class='desktop-pad' style='padding: 16px 16px 0 16px;'>
-                <h1 style="margin: 0; font-family: ${FONT_TITLE}; font-size: 26px; line-height: 1.25; color: ${COLOR_BRAND}; font-weight: 700;">${greetingTemplate(copy.hello)}</h1>
-                ${before}
+                <h1 style="margin: 0; font-family: ${FONT_TITLE}; font-size: 26px; line-height: 1.25; color: ${COLOR_BRAND}; font-weight: 700;">${copy.greeting}</h1>
+                ${paragraphHtml(email.introduction)}
+                {{#if surveyDeadline}}${paragraphHtml(copy.deadlineNote)}{{/if}}
+                {{#if surveyMinutes}}${paragraphHtml(copy.durationNote, 4)}{{/if}}
               </td>
             </tr>
             <tr>
@@ -540,8 +443,9 @@ function renderHtml(
                 <table role='presentation' width='100%' cellpadding='0' cellspacing='0' data-gift-card='true' style='width: 100%; background-color: ${COLOR_GIFT_BG}; border: 1px solid ${COLOR_GIFT_BORDER}; border-radius: 8px;'>
                   <tr>
                     <td style='padding: 16px 18px;'>
-                      <p style="margin: 0; font-family: ${FONT_TITLE}; font-size: 19px; line-height: 1.3; color: ${COLOR_BRAND}; font-weight: 700;">${escapeHtml(copy.gift.title)}</p>
+                      <p style="margin: 0; font-family: ${FONT_TITLE}; font-size: 19px; line-height: 1.3; color: ${COLOR_BRAND}; font-weight: 700;">${escapeHtml(gift.title)}</p>
                       <p style='margin: 6px 0 0 0; font-family: ${FONT_BODY}; font-size: 15px; line-height: 1.6; color: ${COLOR_TEXT};'>${toHtmlStrong(giftBody)}</p>
+                      {{#if rewardDeadline}}<p style='margin: 6px 0 0 0; font-family: ${FONT_BODY}; font-size: 15px; line-height: 1.6; color: ${COLOR_TEXT};'><strong>${escapeHtml(gift.deadline)}</strong></p>{{/if}}
                     </td>
                   </tr>
                 </table>
@@ -562,8 +466,7 @@ function renderHtml(
             </tr>
             <tr>
               <td class='desktop-pad' style='padding: 8px 16px 0 16px;'>
-                ${after}
-                <p style='margin: 20px 0 0 0; font-family: ${FONT_BODY}; font-size: 16px; line-height: 1.7; color: ${COLOR_TEXT};'><strong>${escapeHtml(copy.signoff)}</strong></p>
+                <p style='margin: 12px 0 0 0; font-family: ${FONT_BODY}; font-size: 16px; line-height: 1.7; color: ${COLOR_TEXT};'>${escapeHtml(signoff[0])}<br /><strong>${escapeHtml(signoff[1])}</strong></p>
               </td>
             </tr>
             <tr>
@@ -571,10 +474,10 @@ function renderHtml(
                 <table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='width: 100%; border-top: 1px solid ${COLOR_BORDER};'>
                   <tr>
                     <td style='padding-top: 16px;'>
-                      <p style='margin: 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'><strong>${escapeHtml(footer.rewardTitle)}.</strong> ${escapeHtml(footer.rewardTerms)}{{#if rewardDeadline}} ${escapeHtml(footer.rewardDeadline)}{{/if}}</p>
+                      <p style='margin: 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'><strong>${escapeHtml(footer.rewardTitle)}.</strong> ${escapeHtml(footer.rewardTerms)}</p>
                       <p style='margin: 12px 0 0 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'>${escapeHtml(footer.why)} ${escapeHtml(footer.contact)} <a href='mailto:${SUPPORT_EMAIL}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>${SUPPORT_EMAIL}</a>.</p>
-                      <p style='margin: 6px 0 0 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'><a href='{{privacyLink}}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>${escapeHtml(footer.privacy)}</a> &middot; <a href='{{unsubscribeLink}}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>${escapeHtml(footer.unsubscribe)}</a></p>
-                      <p style='margin: 6px 0 0 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'><a href='${SITE_URL}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>Mythoria</a> &middot; {{physicalAddress}}</p>
+                      <p style='margin: 6px 0 0 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'><a href='{{privacyLink}}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>${escapeHtml(footer.privacy)}</a> &middot; <a href='{{termsLink}}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>${escapeHtml(footer.terms)}</a> &middot; <a href='{{unsubscribeLink}}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>${escapeHtml(footer.unsubscribe)}</a></p>
+                      <p style='margin: 6px 0 0 0; font-family: ${FONT_BODY}; font-size: 12px; line-height: 1.6; color: ${COLOR_MUTED};'><a href='${SITE_URL}/${locale}' style='color: ${COLOR_BRAND}; text-decoration: underline;'>Mythoria</a> &middot; {{physicalAddress}}</p>
                     </td>
                   </tr>
                 </table>
@@ -589,29 +492,33 @@ function renderHtml(
 `;
 }
 
-function renderText(copy: LocaleCopy, email: EmailCopy, giftBody: string): string {
-  const { footer } = copy;
+function renderText(
+  locale: SurveyAssetLocale,
+  copy: LocaleCopy,
+  email: EmailCopy,
+  giftBody: string,
+): string {
+  const { footer, gift, signoff } = copy;
   const lines: string[] = [
-    greetingTemplate(copy.hello),
+    toRawHandlebars(copy.greeting),
     '',
-    ...email.before.flatMap((p) => [toRawHandlebars(toText(p)), '']),
-    `* ${copy.gift.title} *`,
-    toRawHandlebars(toText(giftBody)),
+    email.introduction,
+    '',
+    `{{#if surveyDeadline}}${toRawHandlebars(copy.deadlineNote)}\n\n{{/if}}{{#if surveyMinutes}}${toRawHandlebars(copy.durationNote)}\n\n{{/if}}${gift.title}`,
+    `${toText(giftBody)}{{#if rewardDeadline}}\n${toRawHandlebars(gift.deadline)}{{/if}}`,
     '',
     `${email.cta}: {{{surveyLink}}}`,
     '',
-    ...email.after.flatMap((p) => [toRawHandlebars(toText(p)), '']),
-    toRawHandlebars(copy.deadlineNote),
-    '',
-    copy.signoff,
+    ...signoff,
     '',
     '--',
-    `${footer.rewardTitle}. ${footer.rewardTerms}{{#if rewardDeadline}} ${toRawHandlebars(footer.rewardDeadline)}{{/if}}`,
+    `${footer.rewardTitle}. ${footer.rewardTerms}`,
     '',
     `${footer.why} ${footer.contact} ${SUPPORT_EMAIL}.`,
     `${footer.privacy}: {{{privacyLink}}}`,
+    `${footer.terms}: {{{termsLink}}}`,
     `${footer.unsubscribe}: {{{unsubscribeLink}}}`,
-    `Mythoria - {{{physicalAddress}}}`,
+    `Mythoria — ${SITE_URL}/${locale}\n{{{physicalAddress}}}`,
   ];
   return `${lines.join('\n')}\n`;
 }
@@ -644,6 +551,6 @@ export function getSurveyCampaignAsset(
   return {
     subject: email.subject,
     htmlBody: renderHtml(locale, copy, email, giftBody),
-    textBody: renderText(copy, email, giftBody),
+    textBody: renderText(locale, copy, email, giftBody),
   };
 }
