@@ -13,8 +13,8 @@ type PrintSettings = {
   eligiblePartnerCount?: number | null;
   defaultProvider: string;
   maxEurPerCopy: number;
-  hardcoverCredits: number | null;
-  savedHardcoverCredits?: number | null;
+  hardcoverEnabled?: boolean;
+  groundEnabled?: boolean;
 };
 function auditSettings(settings: PrintSettings) {
   return {
@@ -24,8 +24,8 @@ function auditSettings(settings: PrintSettings) {
     eligiblePartnerCount: settings.eligiblePartnerCount ?? null,
     defaultProvider: settings.defaultProvider,
     maxEurPerCopy: settings.maxEurPerCopy,
-    hardcoverCredits: settings.hardcoverCredits,
-    savedHardcoverCredits: settings.savedHardcoverCredits ?? null,
+    hardcoverEnabled: settings.hardcoverEnabled,
+    groundEnabled: settings.groundEnabled,
   };
 }
 
@@ -44,7 +44,7 @@ const requestSchema = z.discriminatedUnion('operation', [
     ticketId: z.uuid(),
     issueId: z.string().regex(/^[a-f0-9]{64}$/),
   }),
-  z.object({
+  z.strictObject({
     operation: z.literal('setConfig'),
     proofReviewHours: z.number().int().min(1).max(168).optional(),
     automaticLuluRelease: z.boolean().optional(),
@@ -52,7 +52,8 @@ const requestSchema = z.discriminatedUnion('operation', [
     inboxVerified: z.literal(true).optional(),
     defaultProvider: z.enum(['none', 'lulu']),
     maxEurPerCopy: z.number().min(0).max(99999999.99).finite(),
-    hardcoverCredits: z.number().int().positive().max(1000000).nullable().optional(),
+    hardcoverEnabled: z.boolean().optional(),
+    groundEnabled: z.boolean().optional(),
   }),
   ...(['get', 'clear', 'reconcile'] as const).map((operation) =>
     z.object({ operation: z.literal(operation), ticketId: z.string().uuid() }),
@@ -238,9 +239,10 @@ export async function POST(request: Request) {
           automaticPartnerRelease: command.automaticPartnerRelease,
         }),
         ...(command.inboxVerified && { inboxVerified: command.inboxVerified }),
-        ...(command.hardcoverCredits !== undefined
-          ? { hardcoverCredits: command.hardcoverCredits }
-          : {}),
+        ...(command.hardcoverEnabled !== undefined && {
+          hardcoverEnabled: command.hardcoverEnabled,
+        }),
+        ...(command.groundEnabled !== undefined && { groundEnabled: command.groundEnabled }),
       };
     } else if ('ticketId' in command) {
       const ticket = await TicketService.getTicketById(command.ticketId);

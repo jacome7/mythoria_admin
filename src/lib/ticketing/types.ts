@@ -16,6 +16,7 @@ export interface TicketPaymentPackage {
 export type MbwayPaymentStatus = 'pending' | 'confirmed' | 'not_received';
 
 export interface TicketMetadata {
+  contactType?: string;
   paymentMethod?: string;
   workflowType?: string;
   requestedAt?: string;

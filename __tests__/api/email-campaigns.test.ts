@@ -1,11 +1,17 @@
 /** @jest-environment node */
 import type { NextRequest } from 'next/server';
 import { GET, PATCH } from '@/app/api/email-campaigns/[id]/route';
-import { authenticateAdmin } from '@/lib/api-helpers';
+import { POST as sendSample } from '@/app/api/email-campaigns/[id]/send-sample/route';
+import { POST as sendBatch } from '@/app/api/email-campaigns/[id]/send-batch/route';
+import { authenticateAdmin, proxyToNotificationEngine } from '@/lib/api-helpers';
+import { RetiredCampaignOfferError } from '@/lib/campaigns/retired-credit-offers';
 import { campaignService } from '@/db/services/campaigns';
 import { SurveyAssetValidationError } from '@/lib/surveys/asset-requirements';
 
-jest.mock('@/lib/api-helpers', () => ({ authenticateAdmin: jest.fn() }));
+jest.mock('@/lib/api-helpers', () => ({
+  authenticateAdmin: jest.fn(),
+  proxyToNotificationEngine: jest.fn(),
+}));
 jest.mock('@/db/services/campaigns', () => ({
   campaignService: {
     getCampaign: jest.fn(),
@@ -16,6 +22,7 @@ jest.mock('@/db/services/campaigns', () => ({
     upsertCampaignAsset: jest.fn(),
     updateCampaign: jest.fn(),
     deleteCampaignAsset: jest.fn(),
+    assertCurrentPaymentCopy: jest.fn(),
   },
 }));
 
@@ -131,3 +138,31 @@ describe('GET /api/email-campaigns/[id] survey context', () => {
     expect(service.listSurveyCampaigns).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['sample', sendSample],
+  ['batch', sendBatch],
+] as const)(
+  'rejects a manual %s send with obsolete copy while checkout is paused',
+  async (_kind, send) => {
+    const config = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      DIRECT_PAYMENTS_ENABLED: 'false',
+    });
+    service.assertCurrentPaymentCopy.mockRejectedValueOnce(new RetiredCampaignOfferError());
+    try {
+      const response = await send(
+        new Request('http://localhost/api/email-campaigns/c1/send', {
+          method: 'POST',
+          body: JSON.stringify({ locale: 'en-US', email: 'recipient@example.test' }),
+        }),
+        params,
+      );
+      expect(response.status).toBe(409);
+      expect(service.assertCurrentPaymentCopy).toHaveBeenCalledWith('c1');
+      expect(proxyToNotificationEngine).not.toHaveBeenCalled();
+    } finally {
+      config.restore();
+    }
+  },
+);

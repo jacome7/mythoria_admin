@@ -151,7 +151,7 @@ export const storyGenerationRequests = pgTable(
 );
 
 export type ProductGenerationAction = 'audiobook_generation' | 'self_print';
-export type ProductGenerationFundingSource = 'credits' | 'survey_reward';
+export type ProductGenerationFundingSource = 'credits' | 'direct_payment' | 'survey_reward';
 export type ProductGenerationStatus = 'pending' | 'queued' | 'running' | 'completed' | 'failed';
 
 /**

@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { getBackofficeDb } from '@/db';
 import { campaignService } from '@/db/services/campaigns';
+import { RetiredCampaignOfferError } from '@/lib/campaigns/retired-credit-offers';
 import { SurveyAssetValidationError } from '@/lib/surveys/asset-requirements';
 
 jest.mock('@/db', () => ({
@@ -88,3 +89,26 @@ describe('campaignService.upsertCampaignAsset', () => {
     ).rejects.toThrow(/Cannot modify assets/);
   });
 });
+
+it.each(['draft', 'paused'])(
+  'blocks activation of a %s campaign with an obsolete offer while checkout is paused',
+  async (status) => {
+    const config = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      DIRECT_PAYMENTS_ENABLED: 'false',
+    });
+    mockDb([[{ status }]]);
+    const assets = jest
+      .spyOn(campaignService, 'getCampaignAssets')
+      .mockResolvedValue([{ ...validAsset, htmlBody: '<p>Buy 10 credits</p>' }] as never);
+    try {
+      await expect(
+        campaignService.transitionCampaignStatus('c1', 'active', 'admin@mythoria.pt'),
+      ).rejects.toBeInstanceOf(RetiredCampaignOfferError);
+      expect(assets).toHaveBeenCalledWith('c1');
+    } finally {
+      assets.mockRestore();
+      config.restore();
+    }
+  },
+);

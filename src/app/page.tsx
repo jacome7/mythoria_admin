@@ -214,7 +214,7 @@ export default function AdminPortal() {
           ) : (
             <ChartPanelSkeleton
               title="Service usage"
-              description="Monitor credit-consuming activities like story creation, narration, and print orders."
+              description="Track story creation, narration, print orders, and other service activity."
             />
           )}
           {chartVisibility.grossMargin ? (

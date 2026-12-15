@@ -1,15 +1,19 @@
 import type { NormalizedRegistrationBucket } from './registrations';
 import type { NormalizedRevenueBucket } from './revenue';
-import type { NormalizedServiceUsageBucket, ServiceUsageEventType } from './service-usage';
+import type {
+  NormalizedServiceUsageBucket,
+  ServiceUsageAmounts,
+  ServiceUsageEventType,
+} from './service-usage';
 import { SERVICE_USAGE_EVENT_TYPES } from './service-usage';
 
-const EMPTY_EVENTS: Record<ServiceUsageEventType, { actions: number; credits: number }> =
+const EMPTY_EVENTS: Record<ServiceUsageEventType, ServiceUsageAmounts> =
   SERVICE_USAGE_EVENT_TYPES.reduce(
     (acc, t) => {
-      acc[t] = { actions: 0, credits: 0 };
+      acc[t] = { actions: 0, credits: 0, orderValueCents: 0 };
       return acc;
     },
-    {} as Record<ServiceUsageEventType, { actions: number; credits: number }>,
+    {} as Record<ServiceUsageEventType, ServiceUsageAmounts>,
   );
 
 export interface ProjectStatisticsDailyBucket {
@@ -19,12 +23,14 @@ export interface ProjectStatisticsDailyBucket {
   transactions: number;
   totalServiceActions: number;
   totalServiceCredits: number;
-  serviceUsageByEvent: Record<ServiceUsageEventType, { actions: number; credits: number }>;
+  directOrderValueCents: number;
+  serviceUsageByEvent: Record<ServiceUsageEventType, ServiceUsageAmounts>;
   aiCostEUR: number;
   aiTokens: number;
   aiRequests: number;
   newStories: number;
   creditsGranted: number;
+  walletGrantCents: number;
   newTickets: number;
 }
 
@@ -51,6 +57,7 @@ export function mergeProjectStatisticsDailySeries(
   normSu: NormalizedServiceUsageBucket[],
   normStories: NormalizedRegistrationBucket[],
   normGrants: NormalizedRegistrationBucket[],
+  walletGrants: { bucketStart: string; walletGrantCents: number }[],
   normTickets: NormalizedRegistrationBucket[],
   aiDaily: { date: string; totalCost: number; totalTokens: number; requests: number }[],
 ): ProjectStatisticsDailyBucket[] {
@@ -60,6 +67,7 @@ export function mergeProjectStatisticsDailySeries(
   for (const b of normSu) keys.add(mergeKey(b.date, granularity));
   for (const b of normStories) keys.add(mergeKey(b.date, granularity));
   for (const b of normGrants) keys.add(mergeKey(b.date, granularity));
+  for (const b of walletGrants) keys.add(mergeKey(b.bucketStart, granularity));
   for (const b of normTickets) keys.add(mergeKey(b.date, granularity));
   for (const d of aiDaily) keys.add(mergeKeyFromAiDate(d.date, granularity));
 
@@ -79,9 +87,10 @@ export function mergeProjectStatisticsDailySeries(
   const suByK = new Map<
     string,
     {
-      events: Record<ServiceUsageEventType, { actions: number; credits: number }>;
+      events: Record<ServiceUsageEventType, ServiceUsageAmounts>;
       totalActions: number;
       totalCredits: number;
+      totalOrderValueCents: number;
     }
   >();
   for (const b of normSu) {
@@ -89,6 +98,7 @@ export function mergeProjectStatisticsDailySeries(
       events: { ...EMPTY_EVENTS, ...b.events },
       totalActions: b.totalActions,
       totalCredits: b.totalCredits,
+      totalOrderValueCents: b.totalOrderValueCents,
     });
   }
 
@@ -97,6 +107,10 @@ export function mergeProjectStatisticsDailySeries(
 
   const grantsByK = new Map<string, number>();
   for (const b of normGrants) grantsByK.set(mergeKey(b.date, granularity), b.count);
+
+  const walletGrantsByK = new Map(
+    walletGrants.map((b) => [mergeKey(b.bucketStart, granularity), b.walletGrantCents]),
+  );
 
   const ticketsByK = new Map<string, number>();
   for (const b of normTickets) ticketsByK.set(mergeKey(b.date, granularity), b.count);
@@ -120,12 +134,14 @@ export function mergeProjectStatisticsDailySeries(
       transactions: rev?.transactions ?? 0,
       totalServiceActions: su?.totalActions ?? 0,
       totalServiceCredits: su?.totalCredits ?? 0,
+      directOrderValueCents: su?.totalOrderValueCents ?? 0,
       serviceUsageByEvent: su?.events ?? { ...EMPTY_EVENTS },
       aiCostEUR: aiByK.get(dateKey)?.totalCost ?? 0,
       aiTokens: aiByK.get(dateKey)?.totalTokens ?? 0,
       aiRequests: aiByK.get(dateKey)?.requests ?? 0,
       newStories: storiesByK.get(dateKey) ?? 0,
       creditsGranted: grantsByK.get(dateKey) ?? 0,
+      walletGrantCents: walletGrantsByK.get(dateKey) ?? 0,
       newTickets: ticketsByK.get(dateKey) ?? 0,
     };
   });

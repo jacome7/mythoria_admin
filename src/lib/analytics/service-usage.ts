@@ -2,7 +2,7 @@ import type { AnalyticsAggregationRange, RegistrationGranularity } from './regis
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
-export const SERVICE_USAGE_EVENT_TYPES = [
+export const LEGACY_SERVICE_USAGE_EVENT_TYPES = [
   'eBookGeneration',
   'audioBookGeneration',
   'printOrder',
@@ -11,13 +11,30 @@ export const SERVICE_USAGE_EVENT_TYPES = [
   'imageEdit',
 ] as const;
 
+export const SERVICE_USAGE_EVENT_TYPES = [
+  ...LEGACY_SERVICE_USAGE_EVENT_TYPES,
+  'textEditPack',
+  'imageEditPack',
+] as const;
+
 export type ServiceUsageEventType = (typeof SERVICE_USAGE_EVENT_TYPES)[number];
+
+export interface ServiceUsageAmounts {
+  actions: number;
+  credits: number;
+  orderValueCents: number;
+  freeActions?: number;
+  surveyGifts?: number;
+}
 
 export interface RawServiceUsageRow {
   bucketStart: string;
   eventType: ServiceUsageEventType;
   actionCount: number;
-  creditsSpent: number; // Always positive (absolute value)
+  creditsSpent: number; // Historical debits in credits, always positive.
+  orderValueCents: number;
+  freeActions?: number;
+  surveyGifts?: number;
 }
 
 export interface ServiceUsageAggregation {
@@ -36,9 +53,12 @@ export interface NormalizedServiceUsageBucket {
   isSaturday: boolean;
   isSunday: boolean;
   granularity: RegistrationGranularity;
-  events: Record<ServiceUsageEventType, { actions: number; credits: number }>;
+  events: Record<ServiceUsageEventType, ServiceUsageAmounts>;
   totalActions: number;
   totalCredits: number;
+  totalOrderValueCents: number;
+  freeActions: number;
+  surveyGifts: number;
 }
 
 export function normalizeServiceUsageAggregation(
@@ -92,8 +112,8 @@ function normalizeMonthlyAggregation(
 function aggregateRows(
   rows: RawServiceUsageRow[],
   granularity: RegistrationGranularity,
-): Map<string, Map<ServiceUsageEventType, { actions: number; credits: number }>> {
-  const map = new Map<string, Map<ServiceUsageEventType, { actions: number; credits: number }>>();
+): Map<string, Map<ServiceUsageEventType, ServiceUsageAmounts>> {
+  const map = new Map<string, Map<ServiceUsageEventType, ServiceUsageAmounts>>();
 
   rows.forEach((row) => {
     const key = formatDateKey(row.bucketStart, granularity);
@@ -101,6 +121,9 @@ function aggregateRows(
     eventMap.set(row.eventType, {
       actions: row.actionCount,
       credits: row.creditsSpent,
+      orderValueCents: row.orderValueCents,
+      freeActions: row.freeActions,
+      surveyGifts: row.surveyGifts,
     });
     map.set(key, eventMap);
   });
@@ -111,24 +134,26 @@ function aggregateRows(
 function buildBucket(
   cursor: Date,
   granularity: RegistrationGranularity,
-  dataMap: Map<string, Map<ServiceUsageEventType, { actions: number; credits: number }>>,
+  dataMap: Map<string, Map<ServiceUsageEventType, ServiceUsageAmounts>>,
 ): NormalizedServiceUsageBucket {
   const key = formatDateKey(cursor.toISOString(), granularity);
   const eventMap = dataMap.get(key);
 
-  const events: Record<ServiceUsageEventType, { actions: number; credits: number }> =
-    Object.fromEntries(
-      SERVICE_USAGE_EVENT_TYPES.map((eventType) => {
-        const payload = eventMap?.get(eventType);
-        return [
-          eventType,
-          {
-            actions: payload?.actions ?? 0,
-            credits: payload?.credits ?? 0,
-          },
-        ];
-      }),
-    ) as Record<ServiceUsageEventType, { actions: number; credits: number }>;
+  const events: Record<ServiceUsageEventType, ServiceUsageAmounts> = Object.fromEntries(
+    SERVICE_USAGE_EVENT_TYPES.map((eventType) => {
+      const payload = eventMap?.get(eventType);
+      return [
+        eventType,
+        {
+          actions: payload?.actions ?? 0,
+          credits: payload?.credits ?? 0,
+          orderValueCents: payload?.orderValueCents ?? 0,
+          freeActions: payload?.freeActions ?? 0,
+          surveyGifts: payload?.surveyGifts ?? 0,
+        },
+      ];
+    }),
+  ) as Record<ServiceUsageEventType, ServiceUsageAmounts>;
 
   const totalActions = SERVICE_USAGE_EVENT_TYPES.reduce(
     (sum, eventType) => sum + events[eventType].actions,
@@ -136,6 +161,10 @@ function buildBucket(
   );
   const totalCredits = SERVICE_USAGE_EVENT_TYPES.reduce(
     (sum, eventType) => sum + events[eventType].credits,
+    0,
+  );
+  const totalOrderValueCents = SERVICE_USAGE_EVENT_TYPES.reduce(
+    (sum, eventType) => sum + events[eventType].orderValueCents,
     0,
   );
 
@@ -152,6 +181,9 @@ function buildBucket(
     events,
     totalActions,
     totalCredits,
+    totalOrderValueCents,
+    freeActions: Object.values(events).reduce((sum, event) => sum + (event.freeActions ?? 0), 0),
+    surveyGifts: Object.values(events).reduce((sum, event) => sum + (event.surveyGifts ?? 0), 0),
   };
 }
 

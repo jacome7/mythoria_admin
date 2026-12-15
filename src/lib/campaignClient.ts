@@ -60,11 +60,13 @@ export interface CampaignSuccessMetrics {
     clicks: CampaignMetric;
     accounts: CampaignMetric;
     creditBuyers: CampaignMetric;
+    payingCustomers?: CampaignMetric;
   };
   historicalEstimate: {
     sent: number;
     accounts: CampaignMetric;
     creditBuyers: CampaignMetric;
+    payingCustomers?: CampaignMetric;
     method: 'last_send_30d';
   };
 }

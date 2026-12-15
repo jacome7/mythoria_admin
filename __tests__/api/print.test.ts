@@ -199,9 +199,9 @@ it('rejects mutations on resolved tickets and propagates domain conflicts', asyn
   expect((await POST(req({ operation: 'prepare', ticketId: id }))).status).toBe(409);
 });
 
-it('preserves hardcover settings when omitted and audits the successful before and after', async () => {
-  const before = { defaultProvider: 'none', maxEurPerCopy: 5, hardcoverCredits: 12 };
-  const after = { defaultProvider: 'lulu', maxEurPerCopy: 7, hardcoverCredits: 12 };
+it('updates fulfillment settings and audits the successful before and after', async () => {
+  const before = { defaultProvider: 'none', maxEurPerCopy: 5 };
+  const after = { defaultProvider: 'lulu', maxEurPerCopy: 7 };
   jest
     .mocked(callPrintDomain)
     .mockReset()
@@ -229,47 +229,13 @@ it('preserves hardcover settings when omitted and audits the successful before a
   );
 });
 
-it('accepts explicit hardcover activation or deactivation and rejects invalid prices', async () => {
-  for (const value of [null, 18]) {
-    jest
-      .mocked(callPrintDomain)
-      .mockReset()
-      .mockResolvedValueOnce({ defaultProvider: 'none', maxEurPerCopy: 5, hardcoverCredits: null })
-      .mockResolvedValueOnce({
-        defaultProvider: 'none',
-        maxEurPerCopy: 5,
-        hardcoverCredits: value,
-      });
-    expect(
-      (
-        await POST(
-          req({
-            operation: 'setConfig',
-            defaultProvider: 'none',
-            maxEurPerCopy: 5,
-            hardcoverCredits: value,
-          }),
-        )
-      ).status,
-    ).toBe(200);
-    expect(callPrintDomain).toHaveBeenLastCalledWith(
-      'setConfig',
-      { defaultProvider: 'none', maxEurPerCopy: 5, hardcoverCredits: value },
-      'admin@mythoria.pt',
-    );
-  }
-  expect(
-    (
-      await POST(
-        req({
-          operation: 'setConfig',
-          defaultProvider: 'none',
-          maxEurPerCopy: 5,
-          hardcoverCredits: 1.5,
-        }),
-      )
-    ).status,
-  ).toBe(400);
+it.each([null, 18])('rejects legacy hardcover credit writes (%s)', async (hardcoverCredits) => {
+  jest.mocked(callPrintDomain).mockClear();
+  const response = await POST(
+    req({ operation: 'setConfig', defaultProvider: 'none', maxEurPerCopy: 5, hardcoverCredits }),
+  );
+  expect(response.status).toBe(400);
+  expect(callPrintDomain).not.toHaveBeenCalled();
 });
 
 it('forwards cancel with reason and prepare with runImmediately while auditing cancel', async () => {

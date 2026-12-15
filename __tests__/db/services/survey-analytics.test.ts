@@ -38,7 +38,7 @@ function queueDb(results: unknown[]) {
       Promise.resolve(result).then(resolve, reject);
     return builder;
   });
-  return { select };
+  return { select, execute: jest.fn().mockResolvedValue({ rows: [] }) };
 }
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000);
@@ -60,7 +60,6 @@ describe('getBusinessOutcomes', () => {
             cohortSnapshot: snapshot,
           },
         ],
-        [], // no paid orders
         [{ authorId: 'a1', at: day(10) }],
         [{ authorId: 'a1', at: day(5), fundingSource: 'survey_reward' }],
       ]) as never,

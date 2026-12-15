@@ -286,6 +286,7 @@ export default function FiscalDocumentDetailPage() {
   }
 
   const stripeMetadata = getStripeMetadata(document.paymentOrder?.metadata);
+  const directPayment = getDirectPayment(document.paymentOrder?.creditBundle);
   const latestFailure = [...document.events]
     .reverse()
     .find((event) => event.eventType === 'issue_failed');
@@ -400,16 +401,26 @@ export default function FiscalDocumentDetailPage() {
             <DetailRow label="Payment status" value={document.paymentOrder?.status || '-'} />
             <DetailRow label="Provider" value={document.paymentOrder?.provider || '-'} />
             <DetailRow
-              label="Amount"
+              label={directPayment ? 'External payment' : 'Amount'}
               value={formatCents(
                 document.paymentOrder?.amount,
                 document.paymentOrder?.currency || 'EUR',
               )}
             />
-            <DetailRow
-              label="Credit bundle"
-              value={formatJsonInline(document.paymentOrder?.creditBundle)}
-            />
+            {directPayment ? (
+              <>
+                <DetailRow label="Product" value={directPayment.product} />
+                <DetailRow
+                  label="Paid from balance"
+                  value={formatCents(directPayment.walletCents)}
+                />
+              </>
+            ) : (
+              <DetailRow
+                label="Historical credit bundle"
+                value={formatJsonInline(document.paymentOrder?.creditBundle)}
+              />
+            )}
             <DetailRow
               label="Stripe checkout session"
               value={
@@ -797,6 +808,27 @@ function formatJsonInline(value: unknown): string {
     return value;
   }
   return JSON.stringify(value);
+}
+
+function getDirectPayment(bundle: unknown) {
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) return null;
+  const { directProduct, directWalletCents } = bundle as Record<string, unknown>;
+  if (typeof directProduct !== 'string' || !directProduct) return null;
+  const labels: Record<string, string> = {
+    ebook: 'Illustrated eBook',
+    premium_ebook: 'Premium Children',
+    audiobook: 'Audiobook',
+    self_print: 'Print-ready PDF',
+    print: 'Printed book',
+    text_edits: 'Text edit pack',
+    image_edits: 'Image edit pack',
+  };
+  return {
+    product: Object.prototype.hasOwnProperty.call(labels, directProduct)
+      ? labels[directProduct]
+      : directProduct,
+    walletCents: typeof directWalletCents === 'number' ? directWalletCents : null,
+  };
 }
 
 function getStripeMetadata(metadata: unknown): {

@@ -364,7 +364,16 @@ describe('business outcomes (rewards are never paid)', () => {
   const outcomes = computeBusinessOutcomes(input);
   const group = (name: string) => outcomes.groups.find((g) => g.group === name)!;
 
-  it('counts only credit-funded runs as paid premium attach; rewards are separate', () => {
+  it('includes direct payments in premium use without counting rewards', () => {
+    const direct = computeBusinessOutcomes({
+      ...input,
+      productRuns: input.productRuns.map((r) =>
+        r.fundingSource === 'credits' ? { ...r, fundingSource: 'direct_payment' } : r,
+      ),
+    });
+    expect(direct.groups.find((g) => g.group === 'respondent')?.premiumAttachPaid.value).toBe(1);
+  });
+  it('counts legacy credit-funded runs as paid premium attach; rewards are separate', () => {
     const respondents = group('respondent');
     expect(respondents.premiumAttachPaid.value).toBe(1); // resp-paid only
     expect(respondents.rewardRedemptions.value).toBe(1); // resp-reward, shown separately

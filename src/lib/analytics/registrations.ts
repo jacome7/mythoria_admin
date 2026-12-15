@@ -46,6 +46,43 @@ export interface CreditGrantsAggregation {
   buckets: CreditGrantsBucket[];
 }
 
+export interface WalletGrantsAggregation {
+  range: AnalyticsAggregationRange;
+  granularity: RegistrationGranularity;
+  startDate: string;
+  endDate: string;
+  buckets: ({ bucketStart: string } & WalletMovements)[];
+}
+
+export type WalletMovements = {
+  walletGrantCents: number;
+  voucherGrantCents: number;
+  walletReleaseCents: number;
+  refundToBalanceCents: number;
+  walletForfeitCents: number;
+};
+
+export const EMPTY_WALLET_MOVEMENTS: WalletMovements = {
+  walletGrantCents: 0,
+  voucherGrantCents: 0,
+  walletReleaseCents: 0,
+  refundToBalanceCents: 0,
+  walletForfeitCents: 0,
+};
+
+export function sumWalletMovements(rows: readonly WalletMovements[]): WalletMovements {
+  return rows.reduce(
+    (total, row) => ({
+      walletGrantCents: total.walletGrantCents + row.walletGrantCents,
+      voucherGrantCents: total.voucherGrantCents + row.voucherGrantCents,
+      walletReleaseCents: total.walletReleaseCents + row.walletReleaseCents,
+      refundToBalanceCents: total.refundToBalanceCents + row.refundToBalanceCents,
+      walletForfeitCents: total.walletForfeitCents + row.walletForfeitCents,
+    }),
+    EMPTY_WALLET_MOVEMENTS,
+  );
+}
+
 export interface NormalizedRegistrationBucket {
   date: string;
   label: string;

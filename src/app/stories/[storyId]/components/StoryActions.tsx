@@ -244,7 +244,7 @@ export function StoryActions({ story, storyId, onStoryUpdate }: StoryActionsProp
                       <li>Create a new workflow run for this story</li>
                       <li>Trigger the story generation workflow again</li>
                       <li>The story will stay in its current status</li>
-                      <li>No credits will be deducted from the customer</li>
+                      <li>The customer won’t be charged again</li>
                       <li>Any previous generation progress may be overwritten</li>
                       <li>The customer will receive a new email when regeneration completes</li>
                     </ul>

@@ -27,14 +27,14 @@ interface ServiceUsageResponse {
   endDate: string;
   generatedAt: string;
   totalActions: number;
-  totalCredits: number;
+  totalOrderValueCents: number;
   buckets: NormalizedServiceUsageBucket[];
 }
 
-type ViewMode = 'actions' | 'credits';
+type ViewMode = 'actions' | 'orderValueCents';
 
 type ChartDatum = NormalizedServiceUsageBucket &
-  Record<`${ServiceUsageEventType}-actions` | `${ServiceUsageEventType}-credits`, number>;
+  Record<`${ServiceUsageEventType}-${ViewMode}`, number>;
 
 const RANGE_OPTIONS: { label: string; value: RegistrationRange }[] = [
   { label: 'Last 7 days', value: '7d' },
@@ -45,7 +45,7 @@ const RANGE_OPTIONS: { label: string; value: RegistrationRange }[] = [
 
 const VIEW_MODE_OPTIONS: { label: string; value: ViewMode }[] = [
   { label: 'Actions', value: 'actions' },
-  { label: 'Credits', value: 'credits' },
+  { label: 'Order value', value: 'orderValueCents' },
 ];
 
 const EVENT_COLORS: Record<ServiceUsageEventType, string> = {
@@ -55,9 +55,16 @@ const EVENT_COLORS: Record<ServiceUsageEventType, string> = {
   selfPrinting: '#8b5cf6',
   textEdit: '#059669',
   imageEdit: '#f43f5e',
+  textEditPack: '#0f766e',
+  imageEditPack: '#b91c1c',
 };
 
-const formatter = new Intl.NumberFormat('en-US');
+const countFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const eurFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EUR' });
+
+function formatValue(value: number, viewMode: ViewMode) {
+  return viewMode === 'actions' ? countFormatter.format(value) : eurFormatter.format(value / 100);
+}
 
 interface ServiceUsageChartProps {
   onReady?: () => void;
@@ -72,7 +79,7 @@ export default function ServiceUsageChart({
 }: ServiceUsageChartProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('actions');
   const [buckets, setBuckets] = useState<NormalizedServiceUsageBucket[]>([]);
-  const [totals, setTotals] = useState({ actions: 0, credits: 0 });
+  const [totals, setTotals] = useState({ actions: 0, orderValueCents: 0 });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,7 +100,7 @@ export default function ServiceUsageChart({
         const payload: ServiceUsageResponse = await response.json();
         if (!isMounted) return;
         setBuckets(payload.buckets);
-        setTotals({ actions: payload.totalActions, credits: payload.totalCredits });
+        setTotals({ actions: payload.totalActions, orderValueCents: payload.totalOrderValueCents });
       } catch (err) {
         if (!isMounted || controller.signal.aborted) {
           return;
@@ -129,7 +136,7 @@ export default function ServiceUsageChart({
 
       SERVICE_USAGE_EVENT_TYPES.forEach((eventType) => {
         flattened[`${eventType}-actions`] = bucket.events[eventType].actions;
-        flattened[`${eventType}-credits`] = bucket.events[eventType].credits;
+        flattened[`${eventType}-orderValueCents`] = bucket.events[eventType].orderValueCents;
       });
 
       return flattened;
@@ -140,15 +147,10 @@ export default function ServiceUsageChart({
     () => new Map(chartData.map((point) => [point.label, point])),
     [chartData],
   );
-  const showEmptyState = !isLoading && !chartData.length;
-  const lineKey = viewMode === 'actions' ? 'totalActions' : 'totalCredits';
+  const showEmptyState = !isLoading && totals[viewMode] === 0;
+  const lineKey = viewMode === 'actions' ? 'totalActions' : 'totalOrderValueCents';
 
-  const averagePerBucket = useMemo(() => {
-    if (!chartData.length) return 0;
-    const valueKey = viewMode === 'actions' ? 'totalActions' : 'totalCredits';
-    const total = chartData.reduce((sum, bucket) => sum + (bucket[valueKey] as number), 0);
-    return total / chartData.length;
-  }, [chartData, viewMode]);
+  const averagePerBucket = chartData.length ? totals[viewMode] / chartData.length : 0;
 
   return (
     <section className="w-full bg-base-100 rounded-2xl shadow-sm border border-base-200 p-2 sm:p-6">
@@ -156,7 +158,8 @@ export default function ServiceUsageChart({
         <div>
           <h2 className="text-xl font-semibold">Service usage</h2>
           <p className="text-sm text-base-content/70">
-            Monitor credit-consuming activities like story creation, narrations, and print orders.
+            Track service activity and the EUR value of redeemed direct orders, including any
+            balance used.
           </p>
         </div>
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -188,11 +191,14 @@ export default function ServiceUsageChart({
       </div>
 
       <div className="mt-6 grid gap-4 text-sm md:grid-cols-3">
-        <StatCard label="Total actions" value={formatter.format(totals.actions)} />
-        <StatCard label="Total credits" value={formatter.format(totals.credits)} />
+        <StatCard label="Total actions" value={formatValue(totals.actions, 'actions')} />
         <StatCard
-          label={`Avg per ${viewMode === 'actions' ? 'bucket' : 'bucket (credits)'}`}
-          value={formatter.format(Math.round(averagePerBucket))}
+          label="Direct order value"
+          value={formatValue(totals.orderValueCents, 'orderValueCents')}
+        />
+        <StatCard
+          label={viewMode === 'actions' ? 'Average actions per period' : 'Average value per period'}
+          value={formatValue(averagePerBucket, viewMode)}
         />
       </div>
 
@@ -210,7 +216,9 @@ export default function ServiceUsageChart({
           </div>
         ) : showEmptyState ? (
           <div className="flex h-full flex-col items-center justify-center text-center text-base-content/70">
-            No credit usage recorded in this window.
+            {viewMode === 'actions'
+              ? 'No service activity recorded in this period.'
+              : 'No paid direct orders redeemed in this period.'}
           </div>
         ) : (
           <MeasuredChartFrame minHeight={320}>
@@ -224,11 +232,11 @@ export default function ServiceUsageChart({
                     interval={chartData.length > 14 ? Math.floor(chartData.length / 14) : 0}
                   />
                   <YAxis
-                    width={32}
+                    width={viewMode === 'actions' ? 32 : 70}
                     allowDecimals={false}
                     tickMargin={4}
                     tick={{ fontSize: 10 }}
-                    tickFormatter={(value) => formatter.format(Number(value))}
+                    tickFormatter={(value) => formatValue(Number(value), viewMode)}
                   />
                   <Tooltip
                     content={<CustomTooltip viewMode={viewMode} />}
@@ -286,6 +294,8 @@ function formatEventLabel(eventType: ServiceUsageEventType) {
     selfPrinting: 'Self printing',
     textEdit: 'Text edit',
     imageEdit: 'Image edit',
+    textEditPack: 'Text edit pack',
+    imageEditPack: 'Image edit pack',
   };
   return labels[eventType];
 }
@@ -335,14 +345,16 @@ function CustomTooltip({ active, payload, viewMode }: CustomTooltipProps) {
         {datum.granularity === 'day' ? formatFullDate(datum.date) : formatFullMonth(datum.date)}
       </p>
       <p className="mt-1">
-        Total {viewMode}:{' '}
-        {formatter.format(viewMode === 'actions' ? datum.totalActions : datum.totalCredits)}
+        {viewMode === 'actions' ? 'Total actions' : 'Direct order value'}{' '}
+        {formatValue(
+          viewMode === 'actions' ? datum.totalActions : datum.totalOrderValueCents,
+          viewMode,
+        )}
       </p>
       <div className="mt-2 space-y-1">
         {SERVICE_USAGE_EVENT_TYPES.map((eventType) => {
-          const actions = datum.events[eventType].actions;
-          const credits = datum.events[eventType].credits;
-          if (!actions && !credits) {
+          const value = datum.events[eventType][viewMode];
+          if (!value) {
             return null;
           }
           return (
@@ -354,11 +366,7 @@ function CustomTooltip({ active, payload, viewMode }: CustomTooltipProps) {
                 />
                 {formatEventLabel(eventType)}
               </span>
-              <span className="font-semibold">
-                {viewMode === 'actions'
-                  ? `${formatter.format(actions)} actions`
-                  : `${formatter.format(credits)} credits`}
-              </span>
+              <span className="font-semibold">{formatValue(value, viewMode)}</span>
             </div>
           );
         })}

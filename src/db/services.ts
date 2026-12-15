@@ -1,5 +1,5 @@
 import { getMythoriaDb, getWorkflowsDb } from './index';
-import { count, desc, eq, like, asc, sql, or, inArray, and, gte, lte, lt, gt } from 'drizzle-orm';
+import { count, desc, eq, like, asc, sql, or, inArray, and, gte, lte, gt } from 'drizzle-orm';
 import {
   authors,
   stories,
@@ -10,7 +10,6 @@ import {
   pricing,
   leads,
   emailStatusEnum,
-  paymentOrders,
   faqSections,
   faqEntries,
 } from './schema';
@@ -23,11 +22,16 @@ import type {
   RegistrationAggregation,
   RegistrationRange,
   StoriesCreatedAggregation,
+  WalletGrantsAggregation,
 } from '@/lib/analytics/registrations';
 import type { RevenueAggregation } from '@/lib/analytics/revenue';
 import { premiumEditionSummary } from '@/lib/premium-edition';
-import type { ServiceUsageAggregation, ServiceUsageEventType } from '@/lib/analytics/service-usage';
-import { SERVICE_USAGE_EVENT_TYPES } from '@/lib/analytics/service-usage';
+import type { ServiceUsageAggregation } from '@/lib/analytics/service-usage';
+import {
+  queryRevenueSnapshot,
+  queryServiceUsage,
+  queryWalletGrants,
+} from './services/paymentReporting';
 import {
   endOfUtcDayInclusive,
   resolveStatisticsWindow,
@@ -36,17 +40,6 @@ import {
 export { adminBlogService } from './services/blog';
 
 type EmailStatus = (typeof emailStatusEnum.enumValues)[number];
-
-type PromotionCodeInput = {
-  code: string;
-  type: string;
-  creditAmount: number;
-  maxGlobalRedemptions?: number | null;
-  maxRedemptionsPerUser?: number;
-  validFrom?: string | null;
-  validUntil?: string | null;
-  active?: boolean;
-};
 
 const toIsoString = (value: string | Date) => new Date(value).toISOString();
 
@@ -60,60 +53,6 @@ const startOfUtcMonth = (date: Date) => {
   const copy = startOfUtcDay(date);
   copy.setUTCDate(1);
   return copy;
-};
-
-const normalizePromotionCodeInput = (input: PromotionCodeInput) => {
-  const code = input.code.trim().toUpperCase();
-  if (!/^[A-Z0-9-]{3,64}$/.test(code)) {
-    throw Object.assign(new Error('invalid_code_format'), { code: 'invalid_code_format' });
-  }
-  if (input.creditAmount <= 0) {
-    throw Object.assign(new Error('invalid_credit_amount'), { code: 'invalid_credit_amount' });
-  }
-  if (input.maxRedemptionsPerUser != null && input.maxRedemptionsPerUser <= 0) {
-    throw Object.assign(new Error('invalid_redemption_limit'), {
-      code: 'invalid_redemption_limit',
-    });
-  }
-  if (input.maxGlobalRedemptions != null && input.maxGlobalRedemptions <= 0) {
-    throw Object.assign(new Error('invalid_redemption_limit'), {
-      code: 'invalid_redemption_limit',
-    });
-  }
-
-  const validFrom = input.validFrom ? new Date(input.validFrom) : null;
-  const validUntil = input.validUntil ? new Date(input.validUntil) : null;
-
-  if (
-    (validFrom && Number.isNaN(validFrom.getTime())) ||
-    (validUntil && Number.isNaN(validUntil.getTime())) ||
-    (validFrom && validUntil && validFrom >= validUntil)
-  ) {
-    throw Object.assign(new Error('invalid_validity_window'), {
-      code: 'invalid_validity_window',
-    });
-  }
-
-  return {
-    code,
-    type: input.type || 'partner',
-    creditAmount: input.creditAmount,
-    maxGlobalRedemptions: input.maxGlobalRedemptions ?? null,
-    maxRedemptionsPerUser: input.maxRedemptionsPerUser ?? 1,
-    validFrom,
-    validUntil,
-    active: input.active ?? true,
-  };
-};
-
-const mapPromotionCodeUniqueError = (e: unknown) => {
-  if (e && typeof e === 'object' && 'message' in e) {
-    const msg = String((e as { message?: string }).message).toLowerCase();
-    if (msg.includes('duplicate') || msg.includes('unique')) {
-      throw Object.assign(new Error('code_exists'), { code: 'code_exists' });
-    }
-  }
-  throw e;
 };
 
 type StoryListStatus = 'temporary' | 'draft' | 'writing' | 'published';
@@ -348,6 +287,7 @@ export const adminService = {
         promotionCodeId: promotionCodeRedemptions.promotionCodeId,
         authorId: promotionCodeRedemptions.authorId,
         creditsGranted: promotionCodeRedemptions.creditsGranted,
+        grantedCents: promotionCodeRedemptions.grantedCents,
         redeemedAt: promotionCodeRedemptions.redeemedAt,
         authorDisplayName: authors.displayName,
         authorEmail: authors.email,
@@ -372,100 +312,6 @@ export const adminService = {
     };
   },
 
-  async createPromotionCode(input: PromotionCodeInput) {
-    const db = getMythoriaDb();
-    const normalized = normalizePromotionCodeInput(input);
-
-    try {
-      const [created] = await db
-        .insert(promotionCodes)
-        .values({
-          ...normalized,
-          validFrom: normalized.validFrom ?? undefined,
-          validUntil: normalized.validUntil ?? undefined,
-        })
-        .returning();
-      return created;
-    } catch (e: unknown) {
-      mapPromotionCodeUniqueError(e);
-    }
-  },
-
-  async updatePromotionCode(promotionCodeId: string, input: PromotionCodeInput) {
-    const db = getMythoriaDb();
-    const normalized = normalizePromotionCodeInput(input);
-
-    const [existing] = await db
-      .select({ promotionCodeId: promotionCodes.promotionCodeId })
-      .from(promotionCodes)
-      .where(eq(promotionCodes.promotionCodeId, promotionCodeId));
-    if (!existing) return null;
-
-    const [aggregate] = await db
-      .select({ totalRedemptions: count(promotionCodeRedemptions.promotionCodeRedemptionId) })
-      .from(promotionCodeRedemptions)
-      .where(eq(promotionCodeRedemptions.promotionCodeId, promotionCodeId));
-    if ((aggregate?.totalRedemptions || 0) > 0) {
-      throw Object.assign(new Error('promotion_code_used'), { code: 'promotion_code_used' });
-    }
-
-    try {
-      const [updated] = await db
-        .update(promotionCodes)
-        .set({ ...normalized, updatedAt: new Date() })
-        .where(eq(promotionCodes.promotionCodeId, promotionCodeId))
-        .returning();
-      return updated;
-    } catch (e: unknown) {
-      mapPromotionCodeUniqueError(e);
-    }
-  },
-
-  async deletePromotionCode(promotionCodeId: string) {
-    const db = getMythoriaDb();
-    const [existing] = await db
-      .select({
-        promotionCodeId: promotionCodes.promotionCodeId,
-        active: promotionCodes.active,
-      })
-      .from(promotionCodes)
-      .where(eq(promotionCodes.promotionCodeId, promotionCodeId));
-    if (!existing) return null;
-
-    if (existing.active) {
-      throw Object.assign(new Error('promotion_code_active'), { code: 'promotion_code_active' });
-    }
-
-    const [aggregate] = await db
-      .select({ totalRedemptions: count(promotionCodeRedemptions.promotionCodeRedemptionId) })
-      .from(promotionCodeRedemptions)
-      .where(eq(promotionCodeRedemptions.promotionCodeId, promotionCodeId));
-    if ((aggregate?.totalRedemptions || 0) > 0) {
-      throw Object.assign(new Error('promotion_code_used'), { code: 'promotion_code_used' });
-    }
-
-    const [deleted] = await db
-      .delete(promotionCodes)
-      .where(eq(promotionCodes.promotionCodeId, promotionCodeId))
-      .returning();
-    return deleted ?? null;
-  },
-
-  async togglePromotionCodeActive(promotionCodeId: string) {
-    const db = getMythoriaDb();
-    const [existing] = await db
-      .select({ active: promotionCodes.active })
-      .from(promotionCodes)
-      .where(eq(promotionCodes.promotionCodeId, promotionCodeId));
-    if (!existing) return null;
-    const [updated] = await db
-      .update(promotionCodes)
-      .set({ active: !existing.active, updatedAt: new Date() })
-      .where(eq(promotionCodes.promotionCodeId, promotionCodeId))
-      .returning();
-    return updated;
-  },
-  // KPI operations
   async getTotalAuthorsCount() {
     const db = getMythoriaDb();
     // This assumes the authors table exists in the schema
@@ -565,83 +411,7 @@ export const adminService = {
     window: ResolvedStatisticsWindow,
     rangeLabel: AnalyticsAggregationRange,
   ): Promise<ServiceUsageAggregation> {
-    const db = getMythoriaDb();
-    const today = startOfUtcDay(new Date());
-
-    if (window.kind === 'forever') {
-      const rows = await db
-        .select({
-          bucketStart: sql<string>`date_trunc('month', ${creditLedger.createdAt})`,
-          eventType: creditLedger.creditEventType,
-          actionCount: count(creditLedger.id),
-          creditsSpent: sql<number>`SUM(${creditLedger.amount})`,
-        })
-        .from(creditLedger)
-        .where(
-          and(
-            lt(creditLedger.amount, 0),
-            inArray(creditLedger.creditEventType, SERVICE_USAGE_EVENT_TYPES),
-          ),
-        )
-        .groupBy(sql`date_trunc('month', ${creditLedger.createdAt})`, creditLedger.creditEventType)
-        .orderBy(sql`date_trunc('month', ${creditLedger.createdAt})`);
-
-      const normalizedRows = rows.map((row) => ({
-        bucketStart: toIsoString(row.bucketStart),
-        eventType: row.eventType as ServiceUsageEventType,
-        actionCount: Number(row.actionCount) || 0,
-        creditsSpent: Math.abs(Number(row.creditsSpent) || 0),
-      }));
-
-      const defaultMonth = startOfUtcMonth(today).toISOString();
-      const startDate = normalizedRows.length ? normalizedRows[0].bucketStart : defaultMonth;
-      const endDate = normalizedRows.length
-        ? normalizedRows[normalizedRows.length - 1].bucketStart
-        : defaultMonth;
-
-      return {
-        range: rangeLabel,
-        granularity: 'month',
-        startDate,
-        endDate,
-        rows: normalizedRows,
-      };
-    }
-
-    const endBound = endOfUtcDayInclusive(window.end);
-    const rows = await db
-      .select({
-        bucketStart: sql<string>`date_trunc('day', ${creditLedger.createdAt})`,
-        eventType: creditLedger.creditEventType,
-        actionCount: count(creditLedger.id),
-        creditsSpent: sql<number>`SUM(${creditLedger.amount})`,
-      })
-      .from(creditLedger)
-      .where(
-        and(
-          gte(creditLedger.createdAt, window.start),
-          lte(creditLedger.createdAt, endBound),
-          lt(creditLedger.amount, 0),
-          inArray(creditLedger.creditEventType, SERVICE_USAGE_EVENT_TYPES),
-        ),
-      )
-      .groupBy(sql`date_trunc('day', ${creditLedger.createdAt})`, creditLedger.creditEventType)
-      .orderBy(sql`date_trunc('day', ${creditLedger.createdAt})`);
-
-    const normalizedRows = rows.map((row) => ({
-      bucketStart: toIsoString(row.bucketStart),
-      eventType: row.eventType as ServiceUsageEventType,
-      actionCount: Number(row.actionCount) || 0,
-      creditsSpent: Math.abs(Number(row.creditsSpent) || 0),
-    }));
-
-    return {
-      range: rangeLabel,
-      granularity: 'day',
-      startDate: window.start.toISOString(),
-      endDate: window.end.toISOString(),
-      rows: normalizedRows,
-    };
+    return queryServiceUsage(window, rangeLabel);
   },
 
   async getRevenueSnapshot(range: RegistrationRange): Promise<RevenueAggregation> {
@@ -653,73 +423,7 @@ export const adminService = {
     window: ResolvedStatisticsWindow,
     rangeLabel: AnalyticsAggregationRange,
   ): Promise<RevenueAggregation> {
-    const db = getMythoriaDb();
-    const today = startOfUtcDay(new Date());
-
-    if (window.kind === 'forever') {
-      const rows = await db
-        .select({
-          bucketStart: sql<string>`date_trunc('month', ${paymentOrders.createdAt})`,
-          revenueCents: sql<number>`COALESCE(SUM(${paymentOrders.amount}), 0)`,
-          transactions: count(paymentOrders.orderId),
-        })
-        .from(paymentOrders)
-        .where(eq(paymentOrders.status, 'completed'))
-        .groupBy(sql`date_trunc('month', ${paymentOrders.createdAt})`)
-        .orderBy(sql`date_trunc('month', ${paymentOrders.createdAt})`);
-
-      const normalizedRows = rows.map((row) => ({
-        bucketStart: toIsoString(row.bucketStart),
-        revenueCents: Number(row.revenueCents) || 0,
-        transactions: Number(row.transactions) || 0,
-      }));
-
-      const defaultMonth = startOfUtcMonth(today).toISOString();
-      const startDate = normalizedRows.length ? normalizedRows[0].bucketStart : defaultMonth;
-      const endDate = normalizedRows.length
-        ? normalizedRows[normalizedRows.length - 1].bucketStart
-        : defaultMonth;
-
-      return {
-        range: rangeLabel,
-        granularity: 'month',
-        startDate,
-        endDate,
-        buckets: normalizedRows,
-      };
-    }
-
-    const endBound = endOfUtcDayInclusive(window.end);
-    const rows = await db
-      .select({
-        bucketStart: sql<string>`date_trunc('day', ${paymentOrders.createdAt})`,
-        revenueCents: sql<number>`COALESCE(SUM(${paymentOrders.amount}), 0)`,
-        transactions: count(paymentOrders.orderId),
-      })
-      .from(paymentOrders)
-      .where(
-        and(
-          gte(paymentOrders.createdAt, window.start),
-          lte(paymentOrders.createdAt, endBound),
-          eq(paymentOrders.status, 'completed'),
-        ),
-      )
-      .groupBy(sql`date_trunc('day', ${paymentOrders.createdAt})`)
-      .orderBy(sql`date_trunc('day', ${paymentOrders.createdAt})`);
-
-    const normalizedRows = rows.map((row) => ({
-      bucketStart: toIsoString(row.bucketStart),
-      revenueCents: Number(row.revenueCents) || 0,
-      transactions: Number(row.transactions) || 0,
-    }));
-
-    return {
-      range: rangeLabel,
-      granularity: 'day',
-      startDate: window.start.toISOString(),
-      endDate: window.end.toISOString(),
-      buckets: normalizedRows,
-    };
+    return queryRevenueSnapshot(window, rangeLabel);
   },
 
   async getStoriesCreatedForWindow(
@@ -782,6 +486,13 @@ export const adminService = {
       endDate: window.end.toISOString(),
       buckets: normalizedBuckets,
     };
+  },
+
+  async getWalletGrantsForWindow(
+    window: ResolvedStatisticsWindow,
+    rangeLabel: AnalyticsAggregationRange,
+  ): Promise<WalletGrantsAggregation> {
+    return queryWalletGrants(window, rangeLabel);
   },
 
   async getCreditGrantsForWindow(
@@ -975,49 +686,6 @@ export const adminService = {
     return results;
   },
 
-  async assignCreditsToUser(
-    authorId: string,
-    amount: number,
-    eventType: 'refund' | 'voucher' | 'promotion',
-  ) {
-    const db = getMythoriaDb();
-
-    try {
-      // Insert credit ledger entry
-      const [ledgerEntry] = await db
-        .insert(creditLedger)
-        .values({
-          authorId,
-          amount,
-          creditEventType: eventType,
-          // createdAt is automatically set by defaultNow()
-        })
-        .returning({ id: creditLedger.id });
-
-      // Update author credit balance (or insert if doesn't exist)
-      await db
-        .insert(authorCreditBalances)
-        .values({
-          authorId,
-          totalCredits: amount,
-          // lastUpdated is automatically set by defaultNow()
-        })
-        .onConflictDoUpdate({
-          target: authorCreditBalances.authorId,
-          set: {
-            totalCredits: sql`${authorCreditBalances.totalCredits} + ${amount}`,
-            // lastUpdated is automatically updated
-          },
-        });
-
-      return ledgerEntry.id;
-    } catch (error) {
-      console.error('Error assigning credits:', error);
-      throw error;
-    }
-  },
-
-  // Story operations
   async getStories(
     page: number = 1,
     limit: number = 100,
@@ -1306,57 +974,6 @@ export const adminService = {
     return creditPackage;
   },
 
-  async updateCreditPackage(
-    packageId: string,
-    updates: Partial<typeof creditPackages.$inferSelect>,
-  ) {
-    const db = getMythoriaDb();
-    const [updatedPackage] = await db
-      .update(creditPackages)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(eq(creditPackages.id, packageId))
-      .returning();
-
-    return updatedPackage;
-  },
-
-  async toggleCreditPackageStatus(packageId: string) {
-    const db = getMythoriaDb();
-    const currentPackage = await this.getCreditPackageById(packageId);
-    if (!currentPackage) return null;
-
-    const [updatedPackage] = await db
-      .update(creditPackages)
-      .set({
-        isActive: !currentPackage.isActive,
-        updatedAt: new Date(),
-      })
-      .where(eq(creditPackages.id, packageId))
-      .returning();
-
-    return updatedPackage;
-  },
-
-  async createCreditPackage(packageData: typeof creditPackages.$inferInsert) {
-    const db = getMythoriaDb();
-    const [newPackage] = await db
-      .insert(creditPackages)
-      .values({
-        ...packageData,
-        // createdAt and updatedAt are automatically set by defaultNow()
-      })
-      .returning();
-
-    return newPackage;
-  },
-
-  async deleteCreditPackage(packageId: string) {
-    const db = getMythoriaDb();
-    await db.delete(creditPackages).where(eq(creditPackages.id, packageId));
-    return true;
-  },
-
-  // Pricing Services operations
   async getPricingServices(
     page: number = 1,
     limit: number = 100,
@@ -1397,54 +1014,6 @@ export const adminService = {
     return service;
   },
 
-  async updatePricingService(serviceId: string, updates: Partial<typeof pricing.$inferSelect>) {
-    const db = getMythoriaDb();
-    const [updatedService] = await db
-      .update(pricing)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(eq(pricing.id, serviceId))
-      .returning();
-
-    return updatedService;
-  },
-
-  async togglePricingServiceStatus(serviceId: string) {
-    const db = getMythoriaDb();
-    const currentService = await this.getPricingServiceById(serviceId);
-    if (!currentService) return null;
-
-    const [updatedService] = await db
-      .update(pricing)
-      .set({
-        isActive: !currentService.isActive,
-        updatedAt: new Date(),
-      })
-      .where(eq(pricing.id, serviceId))
-      .returning();
-
-    return updatedService;
-  },
-
-  async createPricingService(serviceData: typeof pricing.$inferInsert) {
-    const db = getMythoriaDb();
-    const [newService] = await db
-      .insert(pricing)
-      .values({
-        ...serviceData,
-        // createdAt and updatedAt are automatically set by defaultNow()
-      })
-      .returning();
-
-    return newService;
-  },
-
-  async deletePricingService(serviceId: string) {
-    const db = getMythoriaDb();
-    await db.delete(pricing).where(eq(pricing.id, serviceId));
-    return true;
-  },
-
-  // Workflow operations
   async getWorkflowRuns(
     page: number = 1,
     limit: number = 100,

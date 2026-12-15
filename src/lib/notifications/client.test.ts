@@ -86,27 +86,24 @@ describe('notification client event identity', () => {
     });
     global.fetch = fetchMock;
   });
-  it('keeps separate credit events distinct and retries stable', async () => {
-    const base = { email: 'reader@example.com', name: 'Reader', credits: 5, authorId: 'author-1' };
-    await notificationClient.sendCreditsAddedNotification({ ...base, entityId: 'payment-1' });
-    await notificationClient.sendCreditsAddedNotification({ ...base, entityId: 'payment-1' });
-    await notificationClient.sendCreditsAddedNotification({ ...base, entityId: 'payment-2' });
-    const headers = fetchMock.mock.calls.map((call) => call[1].headers);
-    expect(headers.map((h) => h['Idempotency-Key'])).toEqual([
-      'credits-added:payment-1',
-      'credits-added:payment-1',
-      'credits-added:payment-2',
+  it('sends only euro cents with a stable event and locale per grant', async () => {
+    const base = {
+      email: 'reader@example.com',
+      name: 'Reader',
+      preferredLocale: 'pt-PT',
+      amountCents: 250,
+      authorId: 'author-1',
+    };
+    for (const entityId of ['first', 'first', 'second'])
+      await notificationClient.sendBalanceGrantNotification({ ...base, entityId });
+    expect(fetchMock.mock.calls.map((call) => call[1].headers['Idempotency-Key'])).toEqual([
+      'balance-grant:first',
+      'balance-grant:first',
+      'balance-grant:second',
     ]);
-  });
-  it('keys each refund by its ledger event, not its author', async () => {
-    const base = { email: 'reader@example.com', name: 'Reader', credits: 5, authorId: 'author-1' };
-    await notificationClient.sendCreditRefundNotification({ ...base, entityId: 'ledger-1' });
-    await notificationClient.sendCreditRefundNotification({ ...base, entityId: 'ledger-2' });
-    const first = fetchMock.mock.calls[0][1];
-    const second = fetchMock.mock.calls[1][1];
-    expect(first.headers['Idempotency-Key']).toBe('credit-refund:ledger-1');
-    expect(second.headers['Idempotency-Key']).toBe('credit-refund:ledger-2');
-    expect(JSON.parse(first.body).entityId).toBe('ledger-1');
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(payload.variables).toEqual({ amountCents: 250 });
+    expect(payload.recipients[0].language).toBe('pt-PT');
   });
   it('uses one correlation ID and a stable event key, with distinct fallback calls', async () => {
     const payload = {

@@ -13,7 +13,11 @@ import {
   YAxis,
 } from 'recharts';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
-import type { RegistrationRange } from '@/lib/analytics/registrations';
+import {
+  EMPTY_WALLET_MOVEMENTS,
+  type RegistrationRange,
+  type WalletMovements,
+} from '@/lib/analytics/registrations';
 import MeasuredChartFrame from '@/components/charts/MeasuredChartFrame';
 
 interface RevenueBucket {
@@ -35,12 +39,16 @@ interface RevenueSnapshot {
     revenue: number;
     transactions: number;
     averageOrderValue: number;
+    refundedCents: number;
   };
   buckets: RevenueBucket[];
   usageSummary: {
     totalActions: number;
-    totalCredits: number;
+    totalOrderValueCents: number;
+    freeActions: number;
+    surveyGifts: number;
   };
+  walletMovements: WalletMovements;
 }
 
 const RANGE_OPTIONS: { label: string; value: RegistrationRange }[] = [
@@ -101,10 +109,21 @@ export default function RevenuePage() {
     [currencyCode],
   );
 
-  const totals = snapshot?.totals ?? { revenue: 0, transactions: 0, averageOrderValue: 0 };
-  const usageSummary = snapshot?.usageSummary ?? { totalActions: 0, totalCredits: 0 };
+  const totals = snapshot?.totals ?? {
+    revenue: 0,
+    transactions: 0,
+    averageOrderValue: 0,
+    refundedCents: 0,
+  };
+  const usageSummary = snapshot?.usageSummary ?? {
+    totalActions: 0,
+    totalOrderValueCents: 0,
+    freeActions: 0,
+    surveyGifts: 0,
+  };
+  const wallet = snapshot?.walletMovements ?? EMPTY_WALLET_MOVEMENTS;
   const chartData = snapshot?.buckets ?? [];
-  const showEmptyState = !isLoading && chartData.length === 0;
+  const showEmptyState = !isLoading && totals.transactions === 0;
 
   if (loading || isLoading) {
     return (
@@ -150,25 +169,51 @@ export default function RevenuePage() {
           </div>
         </div>
 
+        {snapshot && !error && (
+          <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8 rounded-box bg-base-100 p-5">
+            {[
+              ['Refunded to payment method', currencyFormatter.format(totals.refundedCents / 100)],
+              ['Wallet releases', currencyFormatter.format(wallet.walletReleaseCents / 100)],
+              [
+                'Refunds converted to balance',
+                currencyFormatter.format(wallet.refundToBalanceCents / 100),
+              ],
+              ['Wallet grants', currencyFormatter.format(wallet.walletGrantCents / 100)],
+              [
+                'Voucher grants included above',
+                currencyFormatter.format(wallet.voucherGrantCents / 100),
+              ],
+              ['Balance forfeitures', currencyFormatter.format(wallet.walletForfeitCents / 100)],
+              ['Included service actions', usageSummary.freeActions.toLocaleString()],
+              ['Survey gifts used', usageSummary.surveyGifts.toLocaleString()],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-sm opacity-70">{label}</dt>
+                <dd className="font-semibold tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4 mb-8">
           <StatCard
-            label="Revenue"
+            label="Gross cash captured"
             value={currencyFormatter.format(totals.revenue)}
-            subtitle="Completed orders"
+            subtitle="EUR payments before refunds"
           />
           <StatCard
             label="Transactions"
             value={totals.transactions.toLocaleString()}
-            subtitle="Orders in range"
+            subtitle="Captured EUR payments"
           />
           <StatCard
-            label="Avg order value"
+            label="Average payment"
             value={currencyFormatter.format(totals.averageOrderValue)}
-            subtitle="Revenue / orders"
+            subtitle="Gross cash per transaction"
           />
           <StatCard
-            label="Credits consumed"
-            value={usageSummary.totalCredits.toLocaleString()}
+            label="Direct order value"
+            value={currencyFormatter.format(usageSummary.totalOrderValueCents / 100)}
             subtitle={`${usageSummary.totalActions.toLocaleString()} actions`}
           />
         </div>
@@ -176,7 +221,7 @@ export default function RevenuePage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 mb-8">
           <div className="card bg-base-100 shadow-lg lg:col-span-2">
             <div className="card-body">
-              <h3 className="card-title">Revenue trend</h3>
+              <h3 className="card-title">Captured payments</h3>
               <div className="h-72 min-h-72 min-w-0">
                 {error ? (
                   <div className="flex h-full items-center justify-center text-center">
@@ -221,7 +266,7 @@ export default function RevenuePage() {
                             dataKey="revenue"
                             yAxisId="revenue"
                             fill="#2563eb"
-                            name="Revenue"
+                            name="Gross cash"
                             radius={[6, 6, 0, 0]}
                           />
                           <Line
@@ -231,7 +276,7 @@ export default function RevenuePage() {
                             stroke="#f97316"
                             strokeWidth={2}
                             dot={false}
-                            name="Orders"
+                            name="Transactions"
                           />
                         </ComposedChart>
                       </ResponsiveContainer>
@@ -246,11 +291,14 @@ export default function RevenuePage() {
             <div className="card-body">
               <h3 className="card-title">Usage snapshot</h3>
               <p className="text-sm text-base-content/70">
-                Credits deducted by story creation, narrations, print jobs, and edits during the
-                selected window.
+                Direct order value includes customer balance used on redeemed orders. Activity also
+                includes historical service actions.
               </p>
               <div className="mt-6 space-y-4">
-                <UsageStat label="Credits burned" value={usageSummary.totalCredits} />
+                <UsageStat
+                  label="Direct order value"
+                  value={currencyFormatter.format(usageSummary.totalOrderValueCents / 100)}
+                />
                 <UsageStat label="Total actions" value={usageSummary.totalActions} />
               </div>
             </div>
@@ -273,7 +321,7 @@ function StatCard({ label, value, subtitle }: { label: string; value: string; su
   );
 }
 
-function UsageStat({ label, value }: { label: string; value: number }) {
+function UsageStat({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-sm text-base-content/70">{label}</span>
@@ -316,9 +364,9 @@ function CustomTooltip({
       <p className="font-semibold">
         {datum.granularity === 'day' ? formatFullDate(datum.date) : formatFullMonth(datum.date)}
       </p>
-      <p>Revenue: {currencyFormatter.format(datum.revenue)}</p>
-      <p>Orders: {datum.transactions.toLocaleString()}</p>
-      <p>AOV: {currencyFormatter.format(datum.averageOrderValue)}</p>
+      <p>Gross cash {currencyFormatter.format(datum.revenue)}</p>
+      <p>Transactions {datum.transactions.toLocaleString()}</p>
+      <p>Average payment {currencyFormatter.format(datum.averageOrderValue)}</p>
     </div>
   );
 }

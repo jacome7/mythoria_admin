@@ -862,7 +862,7 @@ export default function FaqEntriesTab() {
                     onChange={(e) => setFormData({ ...formData, faqKey: e.target.value })}
                     disabled={!!editingEntry}
                     required
-                    placeholder="e.g., how-credits-work"
+                    placeholder="e.g., how-payments-work"
                   />
                 </div>
                 <div className="form-control">

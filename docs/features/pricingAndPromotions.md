@@ -1,50 +1,15 @@
-# Pricing and promotion codes
+# Euro pricing and promotion codes
 
-_Last updated: 2026-12-12_
+Open **Financials > Direct payments** to review WebApp's VAT-inclusive EUR catalogue. It includes additional print copies, extra chapters and Faster delivery. See the [direct payments runbook](../../../docs/DIRECT_PAYMENTS.md).
 
-## Context
+## Customer balances
 
-Manage credit packages at `/pricing`, service prices at `/services`, and marketing promotions at `/promotion-codes`.
+Open **Users > Customer > Add balance**, or look up the verified author on **Direct payments**. Review the customer name and email, current balance and projected balance, then confirm the amount. An authenticated operator can grant €0.01 to €1,000.00. The selected reason and internal notes stay in the Admin audit log. Recovery verifies the original request and uses the confirmed journal entry to recover its notification, including while new grants are paused.
 
-## UI workflow
+If the grant is unconfirmed, reopen it in the same browser tab and select **Verify and recover grant**. The tab keeps the exact author, cents, reason and UUID across page navigation and reloads. If the tab is lost, use the audit UUID for an exact grant status lookup before a new request. An email or balance refresh failure does not invalidate a confirmed grant. Ask for the payment order and reconcile the external receipt before refunding it. Use the matched order's refund action.
 
-### Credit packages
+## Euro offers and historical records
 
-1. `/pricing` lists packages and active/inactive state.
-2. `/pricing/add` creates new packages.
-3. `/pricing/edit/[id]` edits package metadata, credits, and price points.
-4. Toggle action activates/deactivates packages without deletion.
+**Financials > Promotion codes** shows euro offer amounts, historical records and the amount delivered for each redemption. The new form saves euro cents, validity dates and redemption limits. A new code starts disabled. Confirm activation separately when its offer is approved. Suspend or enable an existing code with an internal reason. Legacy amounts and their redemption records remain available. History fields from legacy API responses remain in credits.
 
-### Service prices
-
-In **Services Management**, edit `printedFasterDelivery` to set the Faster delivery add-on price. The starting price is 9 credits per order, regardless of the number of copies. Active pricing applies to eligible new print orders that select Faster delivery. Each paid order retains its original choice and charge.
-
-### Promotion codes
-
-1. `/promotion-codes` provides searchable code inventory.
-2. `/promotion-codes/new` creates new codes with validity windows and limits.
-3. `/promotion-codes/[id]` shows status plus redemption history.
-4. Toggle action enables/disables a code while retaining history.
-5. `/promotion-codes/[id]` can edit any create-time field only while the code has zero redemptions.
-6. Delete is available only for inactive codes with zero redemptions, preserving redemption history for used codes.
-
-## Backend and API touchpoints
-
-- `GET/POST /api/credit-packages`
-- `GET/PUT /api/credit-packages/[id]`
-- `POST /api/credit-packages/[id]/toggle`
-- `GET/POST /api/services`
-- `GET/PUT /api/services/[id]`
-- `GET/POST /api/admin/promotion-codes`
-- `GET/PUT/DELETE /api/admin/promotion-codes/[id]` (`PUT` requires zero redemptions; `DELETE` requires inactive plus zero redemptions)
-- `POST /api/admin/promotion-codes/[id]/toggle`
-- `GET /api/admin/promotion-codes/[id]/redemptions`
-
-## Database structure
-
-- **mythoria_db**
-  - `credit_packages`
-  - `pricing`
-  - `promotion_codes`
-  - `promotion_code_redemptions`
-  - `credit_ledger` (downstream redemption credit events)
+The old pricing and service price editors lead to Direct payments. Authenticated historical reads remain available. Retired credit writes return HTTP 410. The audited euro configuration uses `POST /api/admin/promotion-codes/euro`. MCP exposes code details as read-only data.

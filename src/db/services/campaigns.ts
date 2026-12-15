@@ -18,7 +18,8 @@ import {
   notInArray,
   type SQL,
 } from 'drizzle-orm';
-import { authors, paymentEvents, paymentOrders, surveyInvitations } from '../schema';
+import { authors, surveyInvitations } from '../schema';
+import { getCapturedPaymentsForAuthors } from './marketing';
 import type {
   CampaignStatus,
   CampaignAudienceSource,
@@ -28,6 +29,10 @@ import type {
 } from '../schema/campaigns';
 import { DRAFT_REMINDER_AUDIENCE_SOURCE, SURVEY_AUDIENCE_SOURCE } from '@/lib/schemas/campaigns';
 import { buildUnfinishedDraftReminderAssets } from '@/lib/campaigns/unfinished-draft-assets';
+import {
+  hasObsoleteCreditOffer,
+  RetiredCampaignOfferError,
+} from '@/lib/campaigns/retired-credit-offers';
 import {
   findMissingSurveyAssetVariables,
   SurveyAssetValidationError,
@@ -505,6 +510,9 @@ export const campaignService = {
     }
 
     let audienceSnapshot: { audienceTotalSnapshot?: number; audienceSnapshotAt?: Date } = {};
+    if (newStatus === 'active') {
+      await this.assertCurrentPaymentCopy(id);
+    }
     if (newStatus === 'active' && existing.audienceTotalSnapshot == null) {
       const estimate = await campaignService.getEstimatedAudienceCount(
         id,
@@ -639,6 +647,13 @@ export const campaignService = {
       .returning({ id: marketingCampaignAssets.id });
 
     return result.length > 0;
+  },
+
+  async assertCurrentPaymentCopy(campaignId: string) {
+    const assets = await this.getCampaignAssets(campaignId);
+    if (assets.some(hasObsoleteCreditOffer)) {
+      throw new RetiredCampaignOfferError();
+    }
   },
 
   async getCampaignAssets(campaignId: string): Promise<MarketingCampaignAsset[]> {
@@ -819,29 +834,7 @@ export const campaignService = {
     const authorIds = authorRows.map((row) => row.authorId);
     const completedOrders = (
       await Promise.all(
-        chunkValues(authorIds).map((authorIdChunk) =>
-          mythoriaDb
-            .select({
-              orderId: paymentOrders.orderId,
-              authorId: paymentOrders.authorId,
-              emailCampaignRecipientId: paymentOrders.emailCampaignRecipientId,
-              completedAt: paymentEvents.createdAt,
-            })
-            .from(paymentOrders)
-            .innerJoin(
-              paymentEvents,
-              and(
-                eq(paymentEvents.orderId, paymentOrders.orderId),
-                eq(paymentEvents.eventType, 'payment_completed'),
-              ),
-            )
-            .where(
-              and(
-                eq(paymentOrders.status, 'completed'),
-                inArray(paymentOrders.authorId, authorIdChunk),
-              ),
-            ),
-        ),
+        chunkValues(authorIds).map((authorIdChunk) => getCapturedPaymentsForAuthors(authorIdChunk)),
       )
     ).flat();
 
@@ -936,11 +929,13 @@ export const campaignService = {
         clicks: metric(tracked.filter((row) => row.clickedAt != null).length, tracked.length),
         accounts: metric(exactAccountIds.size, trackedLeadCount),
         creditBuyers: metric(exactBuyerIds.size, tracked.length),
+        payingCustomers: metric(exactBuyerIds.size, tracked.length),
       },
       historicalEstimate: {
         sent: historical.length,
         accounts: metric(estimatedAccountIds.size, historicalLeadCount),
         creditBuyers: metric(estimatedBuyerIds.size, historical.length),
+        payingCustomers: metric(estimatedBuyerIds.size, historical.length),
         method: 'last_send_30d' as const,
       },
       diagnostics: {

@@ -22,7 +22,8 @@ export const promotionCodes = pgTable('promotion_codes', {
   code: varchar('code', { length: 64 }).notNull().unique(), // Stored uppercase
   // Basic categorization – future proof but minimal for now
   type: varchar('type', { length: 20 }).notNull().default('partner'), // 'partner' | 'referral' | 'book_qr'
-  creditAmount: integer('credit_amount').notNull(),
+  creditAmount: integer('credit_amount'),
+  amountCents: integer('amount_cents'),
   maxGlobalRedemptions: integer('max_global_redemptions'), // null => unlimited
   maxRedemptionsPerUser: integer('max_redemptions_per_user').notNull().default(1),
   validFrom: timestamp('valid_from', { withTimezone: true }),
@@ -48,7 +49,8 @@ export const promotionCodeRedemptions = pgTable(
       .notNull()
       .references(() => authors.authorId, { onDelete: 'cascade' }),
     redeemedAt: timestamp('redeemed_at', { withTimezone: true }).defaultNow().notNull(),
-    creditsGranted: integer('credits_granted').notNull(),
+    creditsGranted: integer('credits_granted'),
+    grantedCents: integer('granted_cents'),
     creditLedgerEntryId: uuid('credit_ledger_entry_id'), // Optional FK to credit_ledger.id (not enforced to keep decoupled)
   },
   (table) => ({

@@ -1,10 +1,10 @@
 # Fiscal documents
 
-_Last updated: 2026-07-01_
+_Last updated: 2026-12-15_
 
 ## Context
 
-The fiscal documents page (`/fiscal-documents`) lets administrators monitor KeyInvoice fiscal document generation for Stripe-paid credit orders. Issuing remains owned by `mythoria-webapp`; the admin portal reads shared `mythoria_db` tables and delegates retry requests back to the webapp issuer.
+The fiscal documents page (`/fiscal-documents`) lets administrators monitor KeyInvoice fiscal documents for external payments, including direct purchases and historical credit purchases. The payment panel for a direct purchase shows the product, the external charge and any EUR balance applied. Historical invoices retain the original bundle details. WebApp owns issuance. Admin reads shared `mythoria_db` tables and delegates retries to the WebApp issuer.
 
 ## UI workflow
 

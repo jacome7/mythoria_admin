@@ -18,7 +18,10 @@ export function marketingBounds(window: MarketingWindow) {
 
 // Cash is a payment_order fact in both billing models. Historical manual confirmations can
 // lack completed_at, but have a committed payment_completed event.
-export function marketingCashCtes(end: ReturnType<typeof marketingBounds>['end']) {
+export function marketingCashCtes(
+  end: ReturnType<typeof marketingBounds>['end'],
+  authors = sql`true`,
+) {
   return sql`
     customer_orders AS (
       SELECT p.*,
@@ -27,6 +30,7 @@ export function marketingCashCtes(end: ReturnType<typeof marketingBounds>['end']
         coalesce(p.metadata->>'paymentMethod', '') = 'mbway' AND p.provider = 'other' AS manual_mbway
       FROM payment_orders p
       WHERE p.created_at < ${end}
+        AND (${authors})
         AND (p.metadata#>>'{stripe,livemode}') IS DISTINCT FROM 'false'
         AND NOT EXISTS (
           SELECT 1 FROM payment_events evidence
@@ -71,6 +75,32 @@ export function marketingCashCtes(end: ReturnType<typeof marketingBounds>['end']
       FROM paid_candidates p WHERE p.paid_at < ${end} AND p.gross > 0
     )
   `;
+}
+
+export async function getCapturedPaymentsForAuthors(
+  authorIds: readonly string[],
+  asOf = new Date(),
+) {
+  if (!authorIds.length) return [];
+  const authorFilter = sql`p.author_id IN (${sql.join(
+    authorIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  )})`;
+  const { rows } = await getMythoriaDb().execute<{
+    order_id: string;
+    author_id: string;
+    paid_at: Date;
+    email_campaign_recipient_id: string | null;
+  }>(sql`
+    WITH ${marketingCashCtes(sql`${asOf.toISOString()}::timestamptz`, authorFilter)}
+    SELECT order_id, author_id, paid_at, email_campaign_recipient_id FROM paid
+  `);
+  return rows.map((row) => ({
+    orderId: row.order_id,
+    authorId: row.author_id,
+    emailCampaignRecipientId: row.email_campaign_recipient_id,
+    completedAt: new Date(row.paid_at),
+  }));
 }
 
 // Canonical rows can overlap old charge snapshots. Only individual succeeded refunds with
@@ -245,7 +275,7 @@ export function businessQuery(window: MarketingWindow, withDirectOrders = false)
         ('Print-ready PDF requests', (SELECT count(*) FROM product_generation_requests WHERE action_type = 'self_print' AND created_at >= ${start} AND created_at < ${end})),
         ('Print-ready PDFs completed', (SELECT count(*) FROM product_generation_requests WHERE action_type = 'self_print' AND status = 'completed' AND terminal_at >= ${start} AND terminal_at < ${end})),
         ('Survey-funded audiobook or PDF requests', (SELECT count(*) FROM product_generation_requests WHERE funding_source = 'survey_reward' AND created_at >= ${start} AND created_at < ${end})),
-        ('Credit-funded audiobook or PDF requests', (SELECT count(*) FROM product_generation_requests WHERE funding_source = 'credits' AND created_at >= ${start} AND created_at < ${end})),
+        ('Historically credit-funded audiobook or PDF requests', (SELECT count(*) FROM product_generation_requests WHERE funding_source = 'credits' AND created_at >= ${start} AND created_at < ${end})),
         ('Direct-funded audiobook or PDF requests', (SELECT count(*) FROM product_generation_requests WHERE funding_source = 'direct_payment' AND created_at >= ${start} AND created_at < ${end})),
         ('Print orders', (SELECT count(*) FROM print_requests WHERE requested_at >= ${start} AND requested_at < ${end}
           AND NOT (coalesce(printing_options, '{}'::jsonb) ? 'staffProofRevision')

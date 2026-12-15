@@ -143,7 +143,7 @@ describe('survey campaign assets', () => {
     const invite = getSurveyCampaignAsset('invite', 'C3', 'en-US');
     expect(invite.subject).toBe("Help write Mythoria's next chapter, gift inside");
     expect(invite.textBody).toContain(
-      'You picked up credits on Mythoria, and that means a lot. Thank you, truly.',
+      'You made a purchase on Mythoria, and that means a lot. Thank you, truly.',
     );
     expect(invite.textBody).toContain(
       'what made you decide to buy, how it went, and what would make Mythoria better for you.',

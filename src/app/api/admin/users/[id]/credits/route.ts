@@ -24,10 +24,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const creditHistory = await adminService.getUserCreditHistory(id);
     const currentBalance = await adminService.getUserCreditBalance(id);
 
-    return NextResponse.json({
-      creditHistory,
-      currentBalance,
-    });
+    return NextResponse.json(
+      {
+        creditHistory,
+        currentBalance,
+        legacyCreditBalance: currentBalance,
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   } catch (error) {
     console.error('Error fetching credit history:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

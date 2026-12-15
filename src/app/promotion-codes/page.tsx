@@ -4,12 +4,14 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
+import { eur } from '@/components/CustomerBalance';
 
 interface PromotionCodeRow {
   promotionCodeId: string;
   code: string;
   type: string;
-  creditAmount: number;
+  creditAmount: number | null;
+  amountCents: number | null;
   maxGlobalRedemptions: number | null;
   maxRedemptionsPerUser: number;
   totalRedemptions: number;
@@ -42,16 +44,6 @@ function formatDateRange(from: string | null, until: string | null) {
   if (from) return `From ${fmt(from)}`;
   if (until) return `Until ${fmt(until)}`;
   return '—';
-}
-
-function statusLabel(row: PromotionCodeRow) {
-  const now = Date.now();
-  if (!row.active) return <span className="badge badge-outline">Inactive</span>;
-  if (row.validFrom && new Date(row.validFrom).getTime() > now)
-    return <span className="badge badge-info">Scheduled</span>;
-  if (row.validUntil && new Date(row.validUntil).getTime() < now)
-    return <span className="badge badge-error">Expired</span>;
-  return <span className="badge badge-success">Active</span>;
 }
 
 export default function PromotionCodesPage() {
@@ -109,14 +101,11 @@ export default function PromotionCodesPage() {
       <main className="flex-1 container mx-auto px-4 py-6 md:py-8">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
           <div>
-            <h1 className="text-3xl font-bold">Promotion Codes</h1>
-            <p className="text-gray-500 text-sm mt-1">Manage voucher & referral codes</p>
+            <h1 className="text-3xl font-bold">Promotion codes</h1>
           </div>
-          <div>
-            <Link href="/promotion-codes/new" className="btn btn-primary">
-              Create Code
-            </Link>
-          </div>
+          <Link className="btn btn-primary" href="/promotion-codes/new">
+            New euro promotion
+          </Link>
         </div>
 
         <div className="bg-base-100 p-4 rounded-lg shadow-sm mb-6 flex flex-col md:flex-row gap-4">
@@ -150,9 +139,9 @@ export default function PromotionCodesPage() {
               setPage(1);
             }}
           >
-            <option value="all">Any Status</option>
-            <option value="true">Active</option>
-            <option value="false">Inactive</option>
+            <option value="all">Any stored status</option>
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
           </select>
         </div>
 
@@ -170,10 +159,10 @@ export default function PromotionCodesPage() {
                   <tr>
                     <th>Code</th>
                     <th>Type</th>
-                    <th>Credit</th>
+                    <th>Balance per redemption</th>
                     <th>Usage</th>
                     <th>Validity</th>
-                    <th>Status</th>
+                    <th>Stored status</th>
                     <th>Created</th>
                     <th></th>
                   </tr>
@@ -192,10 +181,14 @@ export default function PromotionCodesPage() {
                       >
                         <td className="font-mono text-sm">{c.code}</td>
                         <td className="capitalize">{c.type.replace('_', ' ')}</td>
-                        <td>{c.creditAmount}</td>
+                        <td>
+                          {c.amountCents === null
+                            ? eur((c.creditAmount ?? 0) * 100) + ' · Legacy code'
+                            : eur(c.amountCents)}
+                        </td>
                         <td>{usage}</td>
                         <td className="text-xs">{formatDateRange(c.validFrom, c.validUntil)}</td>
-                        <td>{statusLabel(c)}</td>
+                        <td>{c.active ? 'Enabled' : 'Disabled'}</td>
                         <td className="text-xs">{new Date(c.createdAt).toLocaleDateString()}</td>
                         <td>
                           <Link

@@ -462,7 +462,7 @@ export interface OutcomeGroupResult {
   firstPaidConversion: OutcomeMetric;
   paidPurchase: OutcomeMetric;
   repeatCreation: OutcomeMetric;
-  /** Credit-funded (paid) PDF / audiobook generations only. */
+  /** Direct and legacy credit-funded PDF / audiobook generations only. */
   premiumAttachPaid: OutcomeMetric;
   /** Survey-reward generations. Shown for transparency; NEVER part of paid metrics. */
   rewardRedemptions: OutcomeMetric;
@@ -485,7 +485,7 @@ function groupOf(inv: OutcomeInvitation): OutcomeGroup {
   return inv.status === 'submitted' ? 'respondent' : 'invited_non_respondent';
 }
 
-export const PAID_RUN_FUNDING = 'credits';
+export const PAID_RUN_FUNDING = ['credits', 'direct_payment'] as const;
 export const REWARD_RUN_FUNDING = 'survey_reward';
 
 export function computeBusinessOutcomes(input: {
@@ -558,7 +558,11 @@ export function computeBusinessOutcomes(input: {
     if (stories.some((s) => inWindow(s.at))) bucket.repeat += 1;
 
     const runs = runsByAuthor.get(inv.authorId) ?? [];
-    if (runs.some((r) => r.fundingSource === PAID_RUN_FUNDING && inWindow(r.at))) {
+    if (
+      runs.some(
+        (r) => PAID_RUN_FUNDING.some((source) => source === r.fundingSource) && inWindow(r.at),
+      )
+    ) {
       bucket.premiumPaid += 1;
     }
     if (runs.some((r) => r.fundingSource === REWARD_RUN_FUNDING && inWindow(r.at))) {

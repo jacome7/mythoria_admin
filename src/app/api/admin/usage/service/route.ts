@@ -30,6 +30,10 @@ export async function GET(request: NextRequest) {
     const buckets = normalizeServiceUsageAggregation(aggregation);
     const totalActions = buckets.reduce((sum, bucket) => sum + bucket.totalActions, 0);
     const totalCredits = buckets.reduce((sum, bucket) => sum + bucket.totalCredits, 0);
+    const totalOrderValueCents = buckets.reduce(
+      (sum, bucket) => sum + bucket.totalOrderValueCents,
+      0,
+    );
 
     return NextResponse.json({
       range,
@@ -39,6 +43,9 @@ export async function GET(request: NextRequest) {
       generatedAt: new Date().toISOString(),
       totalActions,
       totalCredits,
+      totalOrderValueCents,
+      freeActions: buckets.reduce((sum, bucket) => sum + bucket.freeActions, 0),
+      surveyGifts: buckets.reduce((sum, bucket) => sum + bucket.surveyGifts, 0),
       eventTypes: SERVICE_USAGE_EVENT_TYPES,
       buckets,
     });

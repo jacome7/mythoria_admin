@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/api-helpers';
 import { campaignService } from '@/db/services/campaigns';
+import { RetiredCampaignOfferError } from '@/lib/campaigns/retired-credit-offers';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -25,7 +26,10 @@ export async function POST(_request: Request, { params }: RouteParams) {
     return NextResponse.json(campaign);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Internal server error';
-    const status = message.includes('Invalid transition') ? 409 : 500;
+    const status =
+      message.includes('Invalid transition') || error instanceof RetiredCampaignOfferError
+        ? 409
+        : 500;
     console.error('Error activating campaign:', error);
     return NextResponse.json({ error: message }, { status });
   }

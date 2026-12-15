@@ -6,6 +6,7 @@ const CENTS_IN_UNIT = 100;
 export interface RawRevenueBucket {
   bucketStart: string;
   revenueCents: number;
+  refundedCents?: number;
   transactions: number;
 }
 
@@ -22,6 +23,7 @@ export interface NormalizedRevenueBucket {
   label: string;
   revenue: number;
   revenueCents: number;
+  refundedCents: number;
   transactions: number;
   averageOrderValue: number;
   weekday: number | null;
@@ -93,6 +95,7 @@ function buildBucket(
     label: granularity === 'day' ? formatDailyLabel(cursor) : formatMonthlyLabel(cursor),
     revenue,
     revenueCents,
+    refundedCents: raw?.refundedCents ?? 0,
     transactions,
     averageOrderValue,
     weekday,

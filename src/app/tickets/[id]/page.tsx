@@ -57,9 +57,7 @@ export default function TicketDetailPage() {
   const [newComment, setNewComment] = useState('');
   const [isAddingComment, setIsAddingComment] = useState(false);
   const [resolvedUserId, setResolvedUserId] = useState<string | null>(null);
-  const [mbwayActionStatus, setMbwayActionStatus] = useState<'idle' | 'confirming' | 'closing'>(
-    'idle',
-  );
+  const [mbwayActionStatus, setMbwayActionStatus] = useState<'idle' | 'closing'>('idle');
   const [mbwayActionError, setMbwayActionError] = useState<string | null>(null);
   const [mbwayActionMessage, setMbwayActionMessage] = useState<string | null>(null);
 
@@ -377,7 +375,7 @@ export default function TicketDetailPage() {
       case 'print_request':
         return 'Print Request';
       case 'buy_credits':
-        return 'Buy Credits';
+        return 'Legacy credit purchase';
       case 'other':
         return 'Other';
       default:
@@ -435,7 +433,7 @@ export default function TicketDetailPage() {
             <tr>
               <th>Package</th>
               <th>Quantity</th>
-              <th>Credits</th>
+              <th>Historical credits</th>
               <th>Unit Price</th>
               <th>Total</th>
             </tr>
@@ -491,14 +489,14 @@ export default function TicketDetailPage() {
               <p className="text-xl font-semibold">{formatCurrency(amount)}</p>
             </div>
             <div className="space-y-1">
-              <p className="text-sm text-base-content/60">Credits</p>
+              <p className="text-sm text-base-content/60">Historical credits</p>
               <p className="text-xl font-semibold">{credits ?? '—'}</p>
             </div>
           </div>
 
           {packages.length > 0 && (
             <div className="space-y-2">
-              <p className="font-medium">Credit Packages</p>
+              <p className="font-medium">Legacy credit packages</p>
               {renderCreditPackages(packages)}
             </div>
           )}
@@ -529,14 +527,14 @@ export default function TicketDetailPage() {
     );
   };
 
-  const handleMbwayAction = async (action: 'confirmPayment' | 'paymentNotReceived') => {
+  const markMbwayPaymentNotReceived = async () => {
     if (!ticket) {
       return;
     }
 
     setMbwayActionError(null);
     setMbwayActionMessage(null);
-    setMbwayActionStatus(action === 'confirmPayment' ? 'confirming' : 'closing');
+    setMbwayActionStatus('closing');
 
     try {
       const response = await fetch(`/api/tickets/${ticketId}/actions`, {
@@ -544,7 +542,7 @@ export default function TicketDetailPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action: 'paymentNotReceived' }),
       });
 
       if (!response.ok) {
@@ -554,11 +552,7 @@ export default function TicketDetailPage() {
       }
 
       await fetchTicket();
-      setMbwayActionMessage(
-        action === 'confirmPayment'
-          ? 'Payment confirmed and credits added.'
-          : 'Ticket closed without notifying the customer.',
-      );
+      setMbwayActionMessage('Ticket closed without notifying the customer.');
     } catch (error) {
       const fallback = 'Unable to process MB Way action.';
       setMbwayActionError(error instanceof Error ? error.message : fallback);
@@ -902,12 +896,10 @@ export default function TicketDetailPage() {
     ticket.category === 'payment_request' && ticket.metadata?.paymentMethod === 'mbway';
   const mbwayStatus = ticket.metadata?.mbwayPayment?.status ?? 'pending';
   const terminalTicketStatus = ticket.status === 'resolved' || ticket.status === 'closed';
-  const mbwayResolved = mbwayStatus !== 'pending' || terminalTicketStatus;
   const ticketCreatedAtMs = new Date(ticket.createdAt).getTime();
   const nowMs = Date.now();
   const ticketAgeMs = nowMs - ticketCreatedAtMs;
   const paymentNotReceivedAvailableAt = ticketCreatedAtMs + FIVE_DAYS_MS;
-  const confirmDisabled = !isMbwayTicket || mbwayResolved || mbwayActionStatus !== 'idle';
   const canMarkNotReceived =
     isMbwayTicket &&
     !terminalTicketStatus &&
@@ -1040,25 +1032,22 @@ export default function TicketDetailPage() {
             {isMbwayTicket && (
               <div className="card bg-base-100 shadow-xl">
                 <div className="card-body space-y-3">
-                  <h3 className="card-title">MB Way Workflow</h3>
-                  <p className="text-sm text-base-content/70">
-                    Confirm the payment to add credits automatically or close silently if no payment
-                    is received after five days.
-                  </p>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => handleMbwayAction('confirmPayment')}
-                    disabled={confirmDisabled}
+                  <h3 className="card-title">Legacy MB Way request</h3>
+                  {mbwayStatus === 'pending' && !terminalTicketStatus && (
+                    <p className="text-sm text-base-content/70">
+                      For a received payment, reconcile the transfer and check the customer’s euro
+                      balance before making any adjustment.
+                    </p>
+                  )}
+                  <Link
+                    href={`/revenue/payments?${new URLSearchParams({ ticketId: ticket.id, ...(resolvedUserId && { authorId: resolvedUserId }) })}`}
+                    className="btn btn-outline btn-sm"
                   >
-                    {mbwayActionStatus === 'confirming' ? (
-                      <span className="loading loading-spinner loading-sm"></span>
-                    ) : (
-                      'Confirm Payment'
-                    )}
-                  </button>
+                    Direct payments
+                  </Link>
                   <button
                     className="btn btn-ghost btn-sm"
-                    onClick={() => handleMbwayAction('paymentNotReceived')}
+                    onClick={markMbwayPaymentNotReceived}
                     disabled={notReceivedDisabled}
                   >
                     {mbwayActionStatus === 'closing' ? (

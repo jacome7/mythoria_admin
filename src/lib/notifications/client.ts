@@ -115,6 +115,7 @@ class NotificationClient {
           'x-api-key': this.apiKey,
           ...(eventId ? { 'Idempotency-Key': `${args.templateId}:${eventId}` } : {}),
         },
+        ...(args.templateId === 'balance-grant' ? { signal: AbortSignal.timeout(15000) } : {}),
         body: JSON.stringify({
           templateId: args.templateId,
           recipients: args.recipients.map((r) => ({
@@ -160,61 +161,19 @@ class NotificationClient {
     }
   }
 
-  /**
-   * Send credit refund notification
-   */
-  async sendCreditRefundNotification(params: {
+  async sendBalanceGrantNotification(params: {
     email: string;
     name: string;
-    credits: number;
+    amountCents: number;
     preferredLocale?: string | null;
     authorId?: string;
     entityId: string;
   }): Promise<NotificationResponse> {
     const language = this.mapLocale(params.preferredLocale);
     return this.sendTemplatedEmail({
-      templateId: 'credit-refund',
+      templateId: 'balance-grant',
       recipients: [{ email: params.email, name: params.name, language }],
-      variables: {
-        name: params.name,
-        credits: params.credits,
-      },
-      priority: 'normal',
-      metadata: {
-        notificationType: 'credit-refund',
-        creditEventType: 'refund',
-      },
-      authorId: params.authorId,
-      entityId: params.entityId,
-    });
-  }
-
-  /**
-   * Send credits added notification (e.g. voucher or MB Way confirmation)
-   */
-  async sendCreditsAddedNotification(params: {
-    email: string;
-    name: string;
-    credits: number;
-    preferredLocale?: string | null;
-    authorId?: string;
-    source?: string; // e.g. 'voucher', 'mbway'
-    entityId: string;
-  }): Promise<NotificationResponse> {
-    const language = this.mapLocale(params.preferredLocale);
-    return this.sendTemplatedEmail({
-      templateId: 'credits-added',
-      recipients: [{ email: params.email, name: params.name, language }],
-      variables: {
-        name: params.name,
-        credits: params.credits,
-      },
-      priority: 'normal',
-      metadata: {
-        notificationType: 'credits-added',
-        creditEventType: 'credit_added',
-        source: params.source,
-      },
+      variables: { amountCents: params.amountCents },
       authorId: params.authorId,
       entityId: params.entityId,
     });
@@ -226,6 +185,7 @@ class NotificationClient {
     if (lower.startsWith('pt')) return 'pt-PT';
     if (lower.startsWith('es')) return 'es-ES';
     if (lower.startsWith('fr')) return 'fr-FR';
+    if (lower.startsWith('de')) return 'de-DE';
     return 'en-US';
   }
 

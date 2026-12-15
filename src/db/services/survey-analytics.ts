@@ -5,23 +5,10 @@
  * campaign data from `backoffice_db` at application level (cross-database, so no SQL joins).
  * Pure aggregation rules live in `src/lib/surveys/analytics-compute.ts`.
  */
-import {
-  and,
-  desc,
-  eq,
-  gt,
-  gte,
-  ilike,
-  inArray,
-  isNull,
-  lte,
-  max,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, max, sql, type SQL } from 'drizzle-orm';
 import { getBackofficeDb, getMythoriaDb } from '@/db';
 import { marketingCampaignRecipients, marketingCampaigns } from '@/db/schema/campaigns';
-import { paymentOrders } from '@/db/schema/payments';
+import { getCapturedPaymentsForAuthors } from './marketing';
 import { stories } from '@/db/schema/stories';
 import { productGenerationRequests } from '@/db/schema/analytics';
 import {
@@ -862,7 +849,7 @@ export async function getBusinessOutcomes(params: BusinessOutcomeParams) {
     .from(surveyInvitations)
     .where(eq(surveyInvitations.studyId, params.studyId));
 
-  const [invitationRows, orderRows, storyRows, runRows] = await Promise.all([
+  const [invitationRows, storyRows, runRows] = await Promise.all([
     db
       .select({
         authorId: surveyInvitations.authorId,
@@ -875,20 +862,6 @@ export async function getBusinessOutcomes(params: BusinessOutcomeParams) {
       })
       .from(surveyInvitations)
       .where(eq(surveyInvitations.studyId, params.studyId)),
-    // First paid purchase = completed order with amount > 0 (vouchers/free credits never count).
-    db
-      .select({
-        authorId: paymentOrders.authorId,
-        at: sql<Date>`coalesce(${paymentOrders.completedAt}, ${paymentOrders.createdAt})`,
-      })
-      .from(paymentOrders)
-      .where(
-        and(
-          eq(paymentOrders.status, 'completed'),
-          gt(paymentOrders.amount, 0),
-          inArray(paymentOrders.authorId, studyAuthors),
-        ),
-      ),
     db
       .select({
         authorId: stories.authorId,
@@ -906,15 +879,23 @@ export async function getBusinessOutcomes(params: BusinessOutcomeParams) {
       .where(
         and(
           eq(productGenerationRequests.status, 'completed'),
-          inArray(productGenerationRequests.fundingSource, [PAID_RUN_FUNDING, REWARD_RUN_FUNDING]),
+          inArray(productGenerationRequests.fundingSource, [
+            ...PAID_RUN_FUNDING,
+            REWARD_RUN_FUNDING,
+          ]),
           inArray(productGenerationRequests.authorId, studyAuthors),
         ),
       ),
   ]);
 
+  const now = params.now ?? new Date();
+  const orderRows = await getCapturedPaymentsForAuthors(
+    [...new Set(invitationRows.map((row) => row.authorId))],
+    now,
+  );
   const outcomes = computeBusinessOutcomes({
     windowDays: params.windowDays,
-    now: params.now ?? new Date(),
+    now,
     invitations: invitationRows.map((row) => ({
       authorId: row.authorId,
       cohortKey: row.cohortKey,
@@ -924,7 +905,7 @@ export async function getBusinessOutcomes(params: BusinessOutcomeParams) {
       submittedAt: row.submittedAt ? new Date(row.submittedAt) : null,
       hadPaidPurchaseAtSnapshot: row.cohortSnapshot?.hasPaidPurchase === true,
     })),
-    paidOrders: orderRows.map((row) => ({ authorId: row.authorId, at: new Date(row.at) })),
+    paidOrders: orderRows.map((row) => ({ authorId: row.authorId, at: row.completedAt })),
     publishedStories: storyRows.map((row) => ({ authorId: row.authorId, at: new Date(row.at) })),
     productRuns: runRows.map((row) => ({
       authorId: row.authorId,

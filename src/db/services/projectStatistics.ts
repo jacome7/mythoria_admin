@@ -42,6 +42,8 @@ export type ExtendedProjectStatistics = LegacyProjectStatistics & {
     transactions: number;
     creditsConsumed: number;
     creditsGranted: number;
+    directOrderValueCents: number;
+    walletGrantCents: number;
     aiCostEUR: number;
     aiTokens: number;
     aiRequests: number;
@@ -147,14 +149,16 @@ export async function getProjectStatisticsReport(
 
   const warnings: string[] = [];
 
-  const [regAgg, usageAgg, revAgg, storiesAgg, grantsAgg, ticketsAgg] = await Promise.all([
-    adminService.getAuthorRegistrationsForWindow(window, rangeLabel),
-    adminService.getServiceUsageForWindow(window, rangeLabel),
-    adminService.getRevenueSnapshotForWindow(window, rangeLabel),
-    adminService.getStoriesCreatedForWindow(window, rangeLabel),
-    adminService.getCreditGrantsForWindow(window, rangeLabel),
-    TicketService.getTicketsCreatedForWindow(window, rangeLabel),
-  ]);
+  const [regAgg, usageAgg, revAgg, storiesAgg, grantsAgg, walletGrantsAgg, ticketsAgg] =
+    await Promise.all([
+      adminService.getAuthorRegistrationsForWindow(window, rangeLabel),
+      adminService.getServiceUsageForWindow(window, rangeLabel),
+      adminService.getRevenueSnapshotForWindow(window, rangeLabel),
+      adminService.getStoriesCreatedForWindow(window, rangeLabel),
+      adminService.getCreditGrantsForWindow(window, rangeLabel),
+      adminService.getWalletGrantsForWindow(window, rangeLabel),
+      TicketService.getTicketsCreatedForWindow(window, rangeLabel),
+    ]);
 
   let aiResult: Awaited<ReturnType<typeof getTokenUsageStatsForWindow>> | null = null;
   try {
@@ -218,6 +222,7 @@ export async function getProjectStatisticsReport(
         normSu,
         normStories,
         normGrants,
+        walletGrantsAgg.buckets,
         normTickets,
         aiDaily,
       )
@@ -240,6 +245,12 @@ export async function getProjectStatisticsReport(
     creditsGranted: includeDaily
       ? sumDaily((b) => b.creditsGranted)
       : normGrants.reduce((s, b) => s + b.count, 0),
+    directOrderValueCents: includeDaily
+      ? sumDaily((b) => b.directOrderValueCents)
+      : normSu.reduce((s, b) => s + b.totalOrderValueCents, 0),
+    walletGrantCents: includeDaily
+      ? sumDaily((b) => b.walletGrantCents)
+      : walletGrantsAgg.buckets.reduce((s, b) => s + b.walletGrantCents, 0),
     aiCostEUR: aiResult?.totalCost ?? 0,
     aiTokens: aiResult?.totalTokens ?? 0,
     aiRequests: aiResult?.totalRequests ?? 0,

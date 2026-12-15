@@ -24,12 +24,8 @@ MCP transport update (2026-10-27): `POST /api/mcp` accepts authenticated JSON-RP
 | Partners | `GET /api/admin/partners/[id]` | Fetch a single partner by id. |
 | Partners | `PUT /api/admin/partners/[id]` | Update a partner record. |
 | Partners | `DELETE /api/admin/partners/[id]` | Delete a partner record. |
-| Promotions | `GET /api/admin/promotion-codes` | Paginated promotion-code inventory with `search`, `type`, and `active` filters. |
-| Promotions | `POST /api/admin/promotion-codes` | Create a promotion code. Normalizes `code` to uppercase and validates credit and redemption limits. |
+| Promotions | `GET /api/admin/promotion-codes` | Paginated historical promotion-code inventory with `search`, `type`, and `active` filters. |
 | Promotions | `GET /api/admin/promotion-codes/[id]` | Fetch promotion-code detail plus redemption aggregates. |
-| Promotions | `PUT /api/admin/promotion-codes/[id]` | Edit any create-time field only while the code has zero redemptions. Returns `409` once used or when the edited code conflicts. |
-| Promotions | `DELETE /api/admin/promotion-codes/[id]` | Hard-delete only inactive codes with zero redemptions. Returns `409` for active or used codes. |
-| Promotions | `POST /api/admin/promotion-codes/[id]/toggle` | Activate or deactivate a promotion code while retaining history. |
 | Promotions | `GET /api/admin/promotion-codes/[id]/redemptions` | Paginated redemption history for a promotion code. |
 | Fiscal Docs | `GET /api/admin/fiscal-documents` | Paginated fiscal document monitor. Query params: `page`, `limit`, `status`, `needsAttention`, `hasError`, `customerMode`, `provider`, `dateFrom`, `dateTo`, `q`. |
 | Fiscal Docs | `GET /api/admin/fiscal-documents/[id]` | Fiscal document detail with payment order, author, KeyInvoice customer, and redacted event timeline. |
@@ -53,13 +49,15 @@ MCP transport update (2026-10-27): `POST /api/mcp` accepts authenticated JSON-RP
 | Tickets | `POST /api/tickets` | Create a ticket (contact, print request, payment). UI and public forms hit the same handler. |
 | Tickets | `GET /api/tickets/[id]` | Full ticket detail + comments. |
 | Tickets | `PATCH /api/tickets/[id]` | Update status or priority. |
-| Tickets | `POST /api/tickets/[id]/actions` | Admin-only MB Way workflow actions: `{ action: 'confirmPayment'                                                                                                                  | 'paymentNotReceived' }`. |
+| Tickets | `POST /api/tickets/[id]/actions` | `paymentNotReceived` closes an eligible legacy MB Way ticket after five days. `confirmPayment` returns HTTP 410. |
 | Tickets | `POST /api/tickets/[id]/comments` | Append comments (`isInternal` toggles private notes). |
 | Tickets | `GET /api/tickets/metrics` | Dashboard stats for the Tickets widget. |
 | Notifications | `GET /api/mail-marketing/*` | Proxy routes for notification-engine APIs (campaign controls, stats). |
 | Postmaster | `GET /api/postmaster/traffic-stats` | Google Postmaster telemetry for deliverability dashboards. |
 
 `GET /api/admin/marketing/snapshot` serves the authenticated marketing dashboard. It accepts `range=today|yesterday|7d|30d|custom`. Use `from` and `to` with `custom`, both inclusive UTC calendar dates. It returns business, traffic, provider, coverage and contribution aggregates with independent availability. See the [metric definitions](features/marketing-analytics.md).
+
+Authenticated read endpoints for historical packages, service prices and credit promotion codes remain available. Former writes to `/api/credit-packages`, `/api/services` and `/api/admin/promotion-codes` return HTTP 410, including status toggles. See [euro pricing and historical promotion codes](features/pricingAndPromotions.md).
 
 ### Paid & admin print fulfillment
 
@@ -163,7 +161,9 @@ See the [referral implementation and operations guide](referrals.md) for this se
 
 ## Direct payments
 
-`POST /api/admin/direct-payments` authenticates the Admin user, checks the request origin, and forwards overview, grant, refund and failed-edit operations to WebApp's OIDC-protected internal command API. Mutations are audited, including unconfirmed outcomes that require reconciliation before retrying. `DIRECT_PAYMENTS_ENABLED` defaults to `false`; see the [cross-service guide](../../docs/DIRECT_PAYMENTS.md).
+The Revenue overview uses `GET /api/admin/revenue/snapshot`. Its EUR revenue totals measure gross external cash captured before refunds. The snapshot uses payment completion time and includes qualifying historical and direct receipts. For service activity, `GET /api/admin/usage/service` reports tracked historical actions and consumed direct purchases. Both endpoints accept `range=7d|30d|90d|forever` and return `totalOrderValueCents` for direct purchases in the selected window (under `usageSummary` in the Revenue response). This amount includes balance spent and is attributed to the order's capture date. Historical credit quantities stay in their existing fields.
+
+`POST /api/admin/direct-payments` authenticates the Admin user, checks the request origin, and forwards overview, grant status, grant, refund and failed-edit operations to WebApp's OIDC-protected internal command API. Mutations are audited, including unconfirmed outcomes that require reconciliation before retrying. `grantStatus` accepts `notifyAmountCents` from a trusted origin to recover email delivery for a matching posted grant. The email uses the journal entry UUID. Recovery stays available when `DIRECT_PAYMENTS_ENABLED` pauses grants. See the [cross-service guide](../../docs/DIRECT_PAYMENTS.md).
 
 Revenue → Direct payments shows the settled, pending and available refund amounts for each order. The refund form uses the available amount as its limit and is available only when WebApp reports a positive amount. The refund command rechecks availability when the operator submits the form.
 

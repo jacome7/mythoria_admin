@@ -153,7 +153,7 @@ export class TicketService {
 
       if (amount && credits && phone) {
         const ticketNumber = this.getTicketNumber(ticket.id);
-        return `MB Way Payment request (${ticketNumber}) - ${amount}€ = ${credits} credits - requested by ${phone}`;
+        return `Legacy MB Way request (${ticketNumber}) · ${amount}€ · ${credits} historical credits · requested by ${phone}`;
       }
     }
 
@@ -264,13 +264,16 @@ export class TicketService {
    * Create ticket from contact form
    */
   static async createContactTicket(data: CreateContactTicketData): Promise<Ticket> {
+    const type = /^(?:credits|buy[_ ]credits|balance and payments)$/i.test(data.type.trim())
+      ? 'Balance and payments'
+      : data.type;
     return this.createTicket({
       userId: data.userId,
       category: 'contact',
-      subject: `Contact: ${data.type}`,
+      subject: `Contact: ${type}`,
       description: data.message,
       metadata: {
-        contactType: data.type,
+        contactType: type,
         email: data.email,
         name: data.name,
         author: {
@@ -868,6 +871,52 @@ export class TicketService {
       else delete metadata.printOwner;
       await tx.update(tickets).set({ metadata, updatedAt: new Date() }).where(eq(tickets.id, id));
       return 'updated';
+    });
+  }
+
+  static async closeLegacyMbwayWithoutReceipt(ticketId: string, actorEmail: string) {
+    return getBackofficeDb().transaction(async (tx) => {
+      const match = eq(tickets.id, ticketId);
+      const [ticket] = await tx.select().from(tickets).where(match).for('update');
+      if (!ticket) return { error: 'Ticket not found', status: 404 } as const;
+      const metadata = this.normalizeMetadata(ticket.metadata, true);
+      if (ticket.category !== 'payment_request' || metadata.paymentMethod !== 'mbway')
+        return {
+          error: 'Action only available for legacy MB Way payment tickets',
+          status: 400,
+        } as const;
+      if (metadata.mbwayPayment?.status === 'not_received' && ticket.status === 'closed')
+        return null;
+      if (
+        metadata.mbwayPayment?.status === 'confirmed' ||
+        ['resolved', 'closed'].includes(ticket.status)
+      )
+        return { error: 'This ticket has already been completed.', status: 409 } as const;
+      const now = new Date();
+      if (now.getTime() - ticket.createdAt.getTime() < 5 * 24 * 60 * 60 * 1000)
+        return {
+          error: 'Please wait 5 days before marking the payment as not received.',
+          status: 400,
+        } as const;
+      await tx
+        .update(tickets)
+        .set({
+          status: 'closed',
+          resolvedAt: now,
+          updatedAt: now,
+          metadata: {
+            ...metadata,
+            mbwayPayment: {
+              ...metadata.mbwayPayment,
+              status: 'not_received',
+              updatedAt: now.toISOString(),
+              updatedBy: actorEmail,
+              requestedAt: metadata.mbwayPayment?.requestedAt ?? metadata.requestedAt,
+            },
+          },
+        })
+        .where(match);
+      return null;
     });
   }
 

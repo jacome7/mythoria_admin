@@ -51,10 +51,10 @@ The MCP Server implements 10 main business domain groups directly mapped into ou
 
 ### A & B. Project Statistics & Server Status
 
-- `get_project_statistics`: KPIs and optional time-window analytics (aligned with the Dashboard: registrations, revenue from completed payment orders, credit consumption and grants, service usage by event type, AI token cost in EUR from `workflows_db`, stories and tickets created per bucket). With **no arguments**, returns only `{ users, stories, openTickets }` (global totals; `openTickets` counts open plus in-progress). With a **window**, the response adds `generatedAt`, `range` (preset or `custom`), `startDate`, `endDate`, `granularity` (`day` or `month` for `forever`), `summary` (window totals), and optional `daily` (merged buckets). Arguments (all optional, validated together):
+- `get_project_statistics`: KPIs and optional time-window analytics, including registrations, gross captured EUR payments, redeemed direct order value, EUR wallet grants, service activity by event type, AI token cost in EUR, stories and tickets. With **no arguments**, returns only `{ users, stories, openTickets }`. The ticket total includes open and in-progress tickets. With a **window**, the response adds `generatedAt`, `range` (preset or `custom`), `startDate`, `endDate`, `granularity` (`day` or `month` for `forever`), `summary` (window totals), and optional `daily` (merged buckets). The existing credit fields retain historical quantities in credits. The additive `directOrderValueCents` includes the EUR balance applied to consumed orders, and `walletGrantCents` counts posted grants. Each event in the daily series has `orderValueCents`. Arguments (all optional, validated together):
   - `range`: `7d` | `30d` | `90d` | `forever` (mutually exclusive with `startDate`/`endDate`).
   - `startDate` / `endDate`: ISO strings interpreted as **UTC calendar days**; both required together; max span **366** inclusive days for daily series.
-  - `includeDaily`: if `true`, include `daily[]` with per-bucket fields (`dateKey`, `newRegistrations`, `revenue`, `transactions`, `totalServiceActions`, `totalServiceCredits`, `serviceUsageByEvent`, `aiCostEUR`, `aiTokens`, `aiRequests`, `newStories`, `creditsGranted`, `newTickets`). Requires a window.
+  - `includeDaily`: if `true`, include `daily[]` with per-bucket fields (`dateKey`, `newRegistrations`, `revenue`, `transactions`, `totalServiceActions`, `directOrderValueCents`, `walletGrantCents`, `totalServiceCredits`, `serviceUsageByEvent`, `aiCostEUR`, `aiTokens`, `aiRequests`, `newStories`, `creditsGranted`, `newTickets`). Requires a window.
   - `includeAiBreakdowns`: if `true`, add `modelBreakdown` and `actionBreakdown` (same idea as `/api/ai-usage/stats`). Requires a window.
     If `workflows_db` is unavailable, `warnings` may include a note and AI fields will be zeroed.
 - `get_server_status`: Query active instances for Mythoria health metrics.
@@ -64,8 +64,7 @@ _Last updated: 2026-08-04 - `restart_story_workflow` now uses the same durable, 
 ### C. User Management
 
 - `list_users`: Paginate over core author attributes. Tool text serializes as `{ "users": [...] }`.
-- `get_user_details`: Extrapolate complex user balances and profile objects.
-- `update_user_credits`: Assign varying types of system credits (promotions, refunds, vouchers) to targeted users securely.
+- `get_user_details`: Read the user profile, euro balance (`balanceCents`), and historical credit balance (`legacyCredits`). Use Admin Direct payments for adjustments.
 
 ### D. Stories Management
 
@@ -82,7 +81,7 @@ _Last updated: 2026-08-04 - `restart_story_workflow` now uses the same durable, 
 
 Configure the Ops Center print-support client with `PRINT_SUPPORT_MCP_KEY`. The dedicated credential exposes the two print tools below. The legacy admin credential also exposes them. The referral credentials have separate tool inventories.
 
-- `get_print_order_support_context` takes the actual inbox `senderEmail` and an optional `orderReference`. Use the eight-character order number, a ticket reference such as `#12AB`, or a full print-request or ticket UUID. The WebApp checks the frozen purchaser address and the paid customer order. A uniquely matched order returns status, delivery priority and Faster delivery charge in credits, current proof version and availability, recorded carrier tracking when available, and the localized customer `orderUrl`. With `needs_reference`, ask for the order number from the confirmation email or My Stories. With `unmatched`, ask the customer to check the reference and contact support from the email used to order. The tool gives the same result for a missing order, an ambiguous match, and a different purchaser.
+- `get_print_order_support_context` takes the actual inbox `senderEmail` and an optional `orderReference`. Use the eight-character order number, a ticket reference such as `#12AB`, or a full print-request or ticket UUID. The WebApp checks the frozen purchaser address and the paid customer order. A uniquely matched order returns status, delivery priority and the recorded Faster delivery surcharge in euro cents or historical credits, current proof version and availability, recorded carrier tracking when available, and the localized customer `orderUrl`. With `needs_reference`, ask for the order number from the confirmation email or My Stories. With `unmatched`, ask the customer to check the reference and contact support from the email used to order. The tool gives the same result for a missing order, an ambiguous match, and a different purchaser.
 - `record_print_support_request` takes the Gmail API `sourceMessageId`, actual `senderEmail`, ISO `receivedAt`, and primary `requestType`. Pass `additionalRequestTypes` for other intents in the same email, plus `orderReference` and `proofVersion` when present. Request types include `status`, `tracking`, `proof_approval`, `proof_objection`, `address_change`, `cancellation`, `refund`, `replacement`, and `other`. Use message metadata read from the authorized support inbox and keep the original message in Gmail. The authenticated MCP principal supplies the actor. Repeated processing of the same Gmail message uses its saved triage outcome. Objections, cancellation requests, or address corrections can apply a protective hold when WebApp validates the current order. A simple approval email is recorded on the original ticket. The purchaser can approve the current proof on the signed-in order page for early release.
 
 Share `orderUrl` so the customer can sign in to review, download, or track their order. The response includes only the order details needed for support. For multiple intents, record the email once. Cancellation takes precedence, followed by address change, proof objection and approval. Direct staff to the original message for context. Escalate proof objections, cancellation, and address changes promptly while the book may still go to print or ship. Use routine staff follow-up for refund, replacement, or other requests unless the customer reports an active shipment or an imminent deadline. Keep routine status, tracking, and proof-copy replies tied to the verified order.
@@ -120,12 +119,10 @@ For rollout, ship the WebApp print commands and signed-in purchaser page first, 
 - `get_fiscal_document_issue_counts`: Count failed, stale pending, stale issuing, credit-note-required, and total fiscal documents needing attention.
 - `retry_fiscal_document_keyinvoice`: Retry one due `pending` or `failed` document through `mythoria-webapp`; requires `id` and `adminEmail`, sends source `mythoria-admin-mcp`, and preserves the existing idempotent KeyInvoice issuer boundary.
 
-### J. Promotion Codes
+### J. Historical promotion codes
 
-- `list_promo_codes`: Explore active bulk codes.
-- `get_promo_code_details`: Observe redemptions metrics deeply.
-- `create_promo_code`: Output generated promotional codes granting various balance injections automatically safely.
-- `toggle_promo_code`: Activate or disable a promotional code globally immediately.
+- `list_promo_codes`: List historical credit promotion codes.
+- `get_promo_code_details`: Read a historical code and its redemption totals.
 
 ### KeyInvoice recovery reservation (migration required)
 

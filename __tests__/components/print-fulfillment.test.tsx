@@ -173,6 +173,22 @@ it('preserves the Faster delivery option and requires a Lulu GROUND quote before
   expect(screen.getByRole('button', { name: 'Submit to Lulu' })).toBeDisabled();
 });
 
+it('displays the recorded euro add-on on a direct-payment print order', async () => {
+  fetchMock.mockResolvedValueOnce(
+    json({
+      ...quotedOrder,
+      deliveryPriority: 'faster',
+      fasterDeliveryCredits: 0,
+      fasterDeliveryCents: 900,
+    }),
+  );
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+
+  expect(
+    await screen.findByText(/Faster delivery · Lulu Ground · €9.00 per order/),
+  ).toBeInTheDocument();
+});
+
 it('preserves a legacy quote until refreshed and displays a single choice when both ranks match', async () => {
   fetchMock
     .mockResolvedValueOnce(
@@ -272,7 +288,11 @@ it('keeps settings disabled until the configured defaults are loaded', async () 
   expect(screen.getByLabelText('Automatically send eligible paid orders to Lulu')).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Default provider'), { target: { value: 'lulu' } });
   expect(screen.getByLabelText('Automatically send eligible paid orders to Lulu')).toBeChecked();
-  expect(screen.getByLabelText('Enable hardcover pricing')).not.toBeChecked();
+  expect(screen.queryByLabelText('Enable hardcover pricing')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Direct payments' })).toHaveAttribute(
+    'href',
+    '/revenue/payments',
+  );
 });
 
 it('preserves an existing Lulu pause when settings are loaded and saved', async () => {

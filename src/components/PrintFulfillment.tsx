@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+import { eur } from '@/components/CustomerBalance';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { formatAdminDate, formatAdminDateTime } from '@/lib/date-utils';
 import {
@@ -59,6 +61,13 @@ interface PrintView {
   binding: string;
   deliveryPriority?: 'normal' | 'faster';
   fasterDeliveryCredits?: number;
+  fasterDeliveryCents?: number;
+  payment?: {
+    orderId: string;
+    priceCents: number;
+    walletCents: number;
+    stripeCents: number;
+  } | null;
   proofOnly?: boolean;
   adminOrder?: boolean;
   orderOrigin?: 'customer' | 'staff_proof' | 'admin_order';
@@ -456,9 +465,12 @@ export function PrintSettings() {
   const [savedPartnerRelease, setSavedPartnerRelease] = useState(false);
   const [eligiblePartnerCount, setEligiblePartnerCount] = useState<number | null>(null);
   const [inboxVerified, setInboxVerified] = useState(false);
-  const [hardcoverEnabled, setHardcoverEnabled] = useState(false);
-  const [hardcoverCredits, setHardcoverCredits] = useState('');
-  const [hardcoverChanged, setHardcoverChanged] = useState(false);
+  const [hardcoverEnabled, setHardcoverEnabled] = useState<boolean>();
+  const [groundEnabled, setGroundEnabled] = useState<boolean>();
+  const [savedAvailability, setSavedAvailability] = useState<{
+    hardcoverEnabled?: boolean;
+    groundEnabled?: boolean;
+  }>({});
   const [message, setMessage] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -470,8 +482,8 @@ export function PrintSettings() {
       automaticLuluRelease?: boolean;
       automaticPartnerRelease?: boolean;
       eligiblePartnerCount?: number | null;
-      hardcoverCredits: number | null;
-      savedHardcoverCredits?: number | null;
+      hardcoverEnabled?: boolean;
+      groundEnabled?: boolean;
     }>({
       operation: 'getConfig',
     })
@@ -483,8 +495,12 @@ export function PrintSettings() {
         setPartnerRelease(config.automaticPartnerRelease === true);
         setSavedPartnerRelease(config.automaticPartnerRelease === true);
         setEligiblePartnerCount(config.eligiblePartnerCount ?? null);
-        setHardcoverEnabled(config.hardcoverCredits != null);
-        setHardcoverCredits(String(config.hardcoverCredits ?? config.savedHardcoverCredits ?? ''));
+        setHardcoverEnabled(config.hardcoverEnabled);
+        setGroundEnabled(config.groundEnabled);
+        setSavedAvailability({
+          hardcoverEnabled: config.hardcoverEnabled,
+          groundEnabled: config.groundEnabled,
+        });
         setLoaded(true);
       })
       .catch(() => setMessage('Print settings unavailable.'));
@@ -495,6 +511,8 @@ export function PrintSettings() {
       const config = await command<{
         automaticPartnerRelease: boolean;
         eligiblePartnerCount: number | null;
+        hardcoverEnabled?: boolean;
+        groundEnabled?: boolean;
       }>({
         operation: 'setConfig',
         defaultProvider: provider,
@@ -503,11 +521,15 @@ export function PrintSettings() {
         automaticLuluRelease: provider === 'lulu' && automaticRelease,
         ...(partnerRelease !== savedPartnerRelease && { automaticPartnerRelease: partnerRelease }),
         ...(partnerRelease && !savedPartnerRelease && inboxVerified && { inboxVerified: true }),
-        ...(hardcoverChanged
-          ? { hardcoverCredits: hardcoverEnabled ? Number(hardcoverCredits) : null }
-          : {}),
+        ...(hardcoverEnabled !== savedAvailability.hardcoverEnabled && { hardcoverEnabled }),
+        ...(groundEnabled !== savedAvailability.groundEnabled && { groundEnabled }),
       });
-      setHardcoverChanged(false);
+      setHardcoverEnabled(config.hardcoverEnabled);
+      setGroundEnabled(config.groundEnabled);
+      setSavedAvailability({
+        hardcoverEnabled: config.hardcoverEnabled,
+        groundEnabled: config.groundEnabled,
+      });
       setSavedPartnerRelease(config.automaticPartnerRelease === true);
       setPartnerRelease(config.automaticPartnerRelease === true);
       setEligiblePartnerCount(config.eligiblePartnerCount ?? null);
@@ -540,35 +562,36 @@ export function PrintSettings() {
               <option value="lulu">Lulu</option>
             </select>
           </label>
-          <label className="flex gap-2">
-            <input
-              type="checkbox"
-              checked={hardcoverEnabled}
-              onChange={(event) => {
-                setHardcoverEnabled(event.target.checked);
-                setHardcoverChanged(true);
-              }}
-            />
-            Enable hardcover pricing
-          </label>
-          <label>
-            Hardcover price in credits{' '}
-            <input
-              className="input input-bordered"
-              type="number"
-              min="1"
-              step="1"
-              value={hardcoverCredits}
-              disabled={!hardcoverEnabled}
-              onChange={(event) => {
-                setHardcoverCredits(event.target.value);
-                setHardcoverChanged(true);
-              }}
-            />
-          </label>
+          {hardcoverEnabled !== undefined && (
+            <label className="flex gap-2 items-center">
+              <input
+                type="checkbox"
+                className="checkbox"
+                checked={hardcoverEnabled}
+                onChange={(event) => setHardcoverEnabled(event.target.checked)}
+              />
+              Offer hardcover to eligible customers
+            </label>
+          )}
+          {groundEnabled !== undefined && (
+            <label className="flex gap-2 items-center">
+              <input
+                type="checkbox"
+                className="checkbox"
+                checked={groundEnabled}
+                onChange={(event) => setGroundEnabled(event.target.checked)}
+              />
+              Offer Faster delivery where Lulu Ground is available
+            </label>
+          )}
           <p>
             Square hardcover checkout requires a recorded physical proof approval. Lulu also
             requires approval for its current environment and the verified product configuration.
+            See the euro price catalogue in{' '}
+            <Link href="/revenue/payments" className="link">
+              Direct payments
+            </Link>
+            .
           </p>
           <label>
             Customer proof review period (hours){' '}
@@ -653,11 +676,7 @@ export function PrintSettings() {
               (partnerRelease &&
                 !savedPartnerRelease &&
                 (!inboxVerified || eligiblePartnerCount === null)) ||
-              (provider === 'lulu' && Number(limit) < 0.01) ||
-              (hardcoverEnabled &&
-                (!Number.isInteger(Number(hardcoverCredits)) ||
-                  Number(hardcoverCredits) < 1 ||
-                  Number(hardcoverCredits) > 1000000))
+              (provider === 'lulu' && Number(limit) < 0.01)
             }
           >
             Save settings
@@ -1190,7 +1209,13 @@ export function PrintFulfillment({
       setAmount('');
       try {
         const result = await command<PrintView>({ operation, ticketId, ...extra });
-        setView(result);
+        setView((previous) =>
+          result.printRequestId &&
+          previous?.printRequestId === result.printRequestId &&
+          result.payment === undefined
+            ? { ...result, payment: previous.payment }
+            : result,
+        );
         if (result.status === 'manual_sent' || result.status === 'submitted') {
           onDispatched?.();
         }
@@ -1414,10 +1439,18 @@ export function PrintFulfillment({
               {view.squareEdition ? ' · Square (8.5 × 8.5 in)' : ' · A5'}
               {' · '}
               {fasterDelivery ? 'Faster delivery · Lulu Ground' : 'Normal delivery'}
-              {fasterDelivery &&
-                typeof view.fasterDeliveryCredits === 'number' &&
-                ` · ${view.fasterDeliveryCredits} ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
+              {fasterDelivery && typeof view.fasterDeliveryCents === 'number'
+                ? ` · €${(view.fasterDeliveryCents / 100).toFixed(2)} per order`
+                : fasterDelivery &&
+                  !!view.fasterDeliveryCredits &&
+                  ` · ${view.fasterDeliveryCredits} legacy ${view.fasterDeliveryCredits === 1 ? 'credit' : 'credits'} per order`}
             </p>
+            {view.payment && (
+              <p>
+                Order total {eur(view.payment.priceCents)} · Balance {eur(view.payment.walletCents)}{' '}
+                · Stripe {eur(view.payment.stripeCents)}
+              </p>
+            )}
             <p>
               Printer {view.provider === 'lulu' ? 'Lulu' : (view.partner?.name ?? 'To be assigned')}
               {view.proofOnly ? ' · Staff proof' : view.adminOrder ? ' · Admin print order' : ''}
@@ -1449,7 +1482,7 @@ export function PrintFulfillment({
                 </p>
                 <p>{view.cancellation.reason}</p>
                 {view.cancellation.creditsReturned > 0 && (
-                  <p>{view.cancellation.creditsReturned} credits returned.</p>
+                  <p>{view.cancellation.creditsReturned} legacy credits returned.</p>
                 )}
                 {view.cancellation.walletCentsReturned > 0 && (
                   <p>
@@ -1688,8 +1721,8 @@ export function PrintFulfillment({
                       {isCanceled ? 'Cancellation follow-up' : 'Supplier failure follow-up'}
                     </h4>
                     <p>
-                      Verify the supplier outcome and any payment or credit in Lulu. Record any
-                      customer refund or replacement separately in the{' '}
+                      Verify the supplier outcome and any payment or supplier credit in Lulu. Record
+                      any customer refund or replacement separately in the{' '}
                       <a href="#ticket-comments" className="link">
                         ticket comments
                       </a>

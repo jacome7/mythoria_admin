@@ -45,7 +45,7 @@ export function getDisplaySubject(ticket: TicketLike): string {
 
     if (amount && credits && phone) {
       const ticketNumber = getTicketNumber(ticket.id);
-      return `MB Way Payment request (${ticketNumber}) - ${amount}€ = ${credits} credits - requested by ${phone}`;
+      return `Legacy MB Way request (${ticketNumber}) · ${amount}€ · ${credits} historical credits · requested by ${phone}`;
     }
   }
 

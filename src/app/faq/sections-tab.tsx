@@ -330,7 +330,7 @@ export default function FaqSectionsTab() {
                     onChange={(e) => setFormData({ ...formData, sectionKey: e.target.value })}
                     disabled={!!editingSection}
                     required
-                    placeholder="e.g., credits-pricing-and-payments"
+                    placeholder="e.g., pricing-and-payments"
                   />
                 </div>
                 <div className="form-control">
@@ -360,7 +360,7 @@ export default function FaqSectionsTab() {
                     value={formData.defaultLabel}
                     onChange={(e) => setFormData({ ...formData, defaultLabel: e.target.value })}
                     required
-                    placeholder="e.g., Credits, Pricing & Payments"
+                    placeholder="e.g., Pricing & Payments"
                   />
                 </div>
                 <div className="form-control">

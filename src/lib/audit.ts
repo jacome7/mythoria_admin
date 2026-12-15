@@ -11,9 +11,9 @@ export interface AdminAuditInput {
 
 /**
  * Records a sensitive admin action in `backoffice_db.admin_audit_events`.
- * Never throws: failures are logged so they cannot break the audited request.
+ * Sensitive financial requests can opt into a mandatory audit before mutation.
  */
-export async function logAdminAudit(input: AdminAuditInput): Promise<void> {
+export async function logAdminAudit(input: AdminAuditInput, required = false): Promise<void> {
   try {
     await getBackofficeDb()
       .insert(adminAuditEvents)
@@ -31,5 +31,6 @@ export async function logAdminAudit(input: AdminAuditInput): Promise<void> {
       entityId: input.entityId,
       error: error instanceof Error ? error.message : String(error),
     });
+    if (required) throw error;
   }
 }

@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { ALLOWED_DOMAINS } from '@/config/auth';
 import { adminService } from '@/db/services';
-import { isRegistrationRange, type RegistrationRange } from '@/lib/analytics/registrations';
+import {
+  isRegistrationRange,
+  sumWalletMovements,
+  type RegistrationRange,
+} from '@/lib/analytics/registrations';
+import { resolveStatisticsWindow } from '@/lib/analytics/statisticsWindow';
 import { normalizeRevenueAggregation } from '@/lib/analytics/revenue';
 import { normalizeServiceUsageAggregation } from '@/lib/analytics/service-usage';
 
@@ -25,9 +30,10 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const range = parseRange(searchParams.get('range'));
 
-    const [revenueAggregation, usageAggregation] = await Promise.all([
+    const [revenueAggregation, usageAggregation, walletMovements] = await Promise.all([
       adminService.getRevenueSnapshot(range),
       adminService.getServiceUsage(range),
+      adminService.getWalletGrantsForWindow(resolveStatisticsWindow({ range }), range),
     ]);
 
     const revenueBuckets = normalizeRevenueAggregation(revenueAggregation);
@@ -35,21 +41,26 @@ export async function GET(request: NextRequest) {
 
     const totals = revenueBuckets.reduce(
       (acc, bucket) => {
-        acc.revenue += bucket.revenue;
+        acc.revenueCents += bucket.revenueCents;
         acc.transactions += bucket.transactions;
+        acc.refundedCents += bucket.refundedCents;
         return acc;
       },
-      { revenue: 0, transactions: 0 },
+      { revenueCents: 0, transactions: 0, refundedCents: 0 },
     );
-    const averageOrderValue = totals.transactions ? totals.revenue / totals.transactions : 0;
+    const revenue = totals.revenueCents / 100;
+    const averageOrderValue = totals.transactions ? revenue / totals.transactions : 0;
 
     const usageSummary = usageBuckets.reduce(
       (acc, bucket) => {
         acc.totalActions += bucket.totalActions;
         acc.totalCredits += bucket.totalCredits;
+        acc.totalOrderValueCents += bucket.totalOrderValueCents;
+        acc.freeActions += bucket.freeActions;
+        acc.surveyGifts += bucket.surveyGifts;
         return acc;
       },
-      { totalActions: 0, totalCredits: 0 },
+      { totalActions: 0, totalCredits: 0, totalOrderValueCents: 0, freeActions: 0, surveyGifts: 0 },
     );
 
     return NextResponse.json({
@@ -60,12 +71,14 @@ export async function GET(request: NextRequest) {
       generatedAt: new Date().toISOString(),
       currency: DEFAULT_CURRENCY,
       totals: {
-        revenue: totals.revenue,
+        revenue,
         transactions: totals.transactions,
         averageOrderValue,
+        refundedCents: totals.refundedCents,
       },
       buckets: revenueBuckets,
       usageSummary,
+      walletMovements: sumWalletMovements(walletMovements.buckets),
     });
   } catch (error) {
     console.error('Error fetching revenue snapshot:', error);

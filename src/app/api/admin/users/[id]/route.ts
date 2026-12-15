@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { adminService } from '@/db/services';
 import { ALLOWED_DOMAINS } from '@/config/auth';
+import { getUserEuroBalanceCents } from '@/db/services/direct-wallet';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -27,13 +28,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    // Get user credit balance
-    const creditBalance = await adminService.getUserCreditBalance(id);
-
-    return NextResponse.json({
-      ...user,
-      creditBalance,
-    });
+    const [balanceCents, legacyCreditBalance] = await Promise.all([
+      getUserEuroBalanceCents(id),
+      adminService.getUserCreditBalance(id),
+    ]);
+    return NextResponse.json(
+      { ...user, balanceCents, legacyCreditBalance, creditBalance: legacyCreditBalance },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   } catch (error) {
     console.error('Error fetching user:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

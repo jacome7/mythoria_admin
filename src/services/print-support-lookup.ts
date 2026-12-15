@@ -19,6 +19,7 @@ const customerPrintSupportOrder = z.object({
   copies: z.number().int().positive(),
   deliveryPriority: z.enum(['normal', 'faster']).default('normal'),
   fasterDeliveryCredits: z.number().int().nonnegative().default(0),
+  fasterDeliveryCents: z.number().int().nonnegative().optional(),
   status: z.enum([
     'received',
     'preparing',

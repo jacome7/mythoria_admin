@@ -316,7 +316,9 @@ export default function NotificationRulePage() {
                             onChange={() => handleConditionToggle('ticketType', type)}
                           />
                           <span className="label-text ml-2 capitalize">
-                            {type.replace('_', ' ')}
+                            {type === 'buy_credits'
+                              ? 'Legacy credit purchase'
+                              : type.replace('_', ' ')}
                           </span>
                         </label>
                       ))}

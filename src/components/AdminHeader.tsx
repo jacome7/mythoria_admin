@@ -317,18 +317,13 @@ export default function AdminHeader() {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/pricing" onClick={closeDropdown}>
-                    Pricing
+                  <Link href="/revenue/payments" onClick={closeDropdown}>
+                    Direct payments
                   </Link>
                 </li>
                 <li>
                   <Link href="/promotion-codes" onClick={closeDropdown}>
-                    Promotion Codes
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/services" onClick={closeDropdown}>
-                    Services
+                    Promotion codes
                   </Link>
                 </li>
               </ul>
@@ -542,18 +537,13 @@ export default function AdminHeader() {
                       </Link>
                     </li>
                     <li>
-                      <Link href="/pricing" onClick={closeDrawer}>
-                        Pricing
+                      <Link href="/revenue/payments" onClick={closeDrawer}>
+                        Direct payments
                       </Link>
                     </li>
                     <li>
                       <Link href="/promotion-codes" onClick={closeDrawer}>
-                        Promotion Codes
-                      </Link>
-                    </li>
-                    <li>
-                      <Link href="/services" onClick={closeDrawer}>
-                        Services
+                        Promotion codes
                       </Link>
                     </li>
                   </ul>

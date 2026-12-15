@@ -634,27 +634,11 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     post:
-      tags: [Credits]
-      summary: Create a credit package
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreditPackageInput'
+      summary: Retired legacy credit write
+      deprecated: true
       responses:
-        '201':
-          description: Newly created credit package.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CreditPackage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/credit-packages/{id}:
     parameters:
       - $ref: '#/components/parameters/CreditPackageIdPath'
@@ -677,71 +661,47 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     put:
-      tags: [Credits]
-      summary: Update a credit package
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreditPackageUpdate'
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated credit package.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CreditPackage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
     delete:
-      tags: [Credits]
-      summary: Delete a credit package
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Package removed.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                required: [success]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/credit-packages/{id}/toggle:
     parameters:
       - $ref: '#/components/parameters/CreditPackageIdPath'
     post:
-      tags: [Credits]
-      summary: Toggle credit package active flag
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Toggled package.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CreditPackage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/services:
     get:
       tags: [Pricing Services]
@@ -783,29 +743,11 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     post:
-      tags: [Pricing Services]
-      summary: Create a pricing service entry
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PricingServiceInput'
+      summary: Retired legacy credit write
+      deprecated: true
       responses:
-        '201':
-          description: Newly created pricing service.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PricingService'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/services/{id}:
     parameters:
       - name: id
@@ -833,31 +775,18 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     put:
-      tags: [Pricing Services]
-      summary: Update pricing service credits or activation state
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PricingServiceUpdate'
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated pricing service.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PricingService'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/tickets:
     get:
       tags: [Tickets]
@@ -1016,17 +945,17 @@ paths:
                   type: string
                   enum: [none, lulu]
                   description: Required for setConfig.
+                hardcoverEnabled:
+                  type: boolean
+                  description: Optional availability for eligible new hardcover orders.
+                groundEnabled:
+                  type: boolean
+                  description: Optional availability for eligible new Lulu Ground orders.
                 maxEurPerCopy:
                   type: number
                   minimum: 0
                   maximum: 99999999.99
                   description: Required for setConfig.
-                hardcoverCredits:
-                  type: integer
-                  minimum: 1
-                  maximum: 1000000
-                  nullable: true
-                  description: Send null to disable hardcover pricing. Omit to preserve its setting.
                 provider:
                   type: string
                   enum: [manual, lulu]
@@ -1119,11 +1048,11 @@ paths:
               properties:
                 operation:
                   type: string
-                  enum: [overview, grant, refund, failedEdit]
+                  enum: [overview, grantStatus, grant, refund, failedEdit]
                 authorId:
                   type: string
                   format: uuid
-                  description: Required for grant. Optional for overview.
+                  description: Required for grant and grantStatus. Optional for overview.
                 orderId:
                   type: string
                   format: uuid
@@ -1136,6 +1065,11 @@ paths:
                   type: integer
                   minimum: 1
                   description: Required for grant and refund. Grants have a 100000-cent limit.
+                notifyAmountCents:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: Optional for grantStatus. A trusted-origin request can recover the email if this amount matches the posted grant.
                 reason:
                   type: string
                   minLength: 5
@@ -1144,10 +1078,10 @@ paths:
                 requestKey:
                   type: string
                   format: uuid
-                  description: Required for mutations. Reuse the key when reconciling an unconfirmed outcome.
+                  description: Required for mutations and grantStatus. Use the same key and payload when recovering a grant.
       responses:
         '200':
-          description: Recent orders, wallet entries and prices for overview, or the result of the mutation.
+          description: Overview includes the verified customer, wallet and orders. Grant status identifies an exact author and request key. Confirmed grants return the ledger entry ID, amount in cents and a separate notification outcome.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1160,6 +1094,72 @@ paths:
           description: No confirmation from WebApp. Reconcile before retrying.
         '503':
           description: The WebApp command endpoint is unavailable or unconfigured.
+  /api/admin/promotion-codes/euro:
+    post:
+      tags: [Promotion Codes]
+      summary: Manage euro promotions with an audited Admin session
+      description: Requires a trusted origin and an internal reason. New codes start disabled. Editing amount, limits and dates requires a euro code. Existing legacy codes support explicit suspension and activation.
+      security:
+        - AdminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation, reason]
+              properties:
+                operation:
+                  type: string
+                  enum: [create, edit, setActive]
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 400
+                id:
+                  type: string
+                  format: uuid
+                  description: Required for edit and setActive.
+                updatedAt:
+                  type: string
+                  format: date-time
+                  description: Current record revision for edit and setActive.
+                code:
+                  type: string
+                  description: Required for create.
+                amountCents:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                maxGlobalRedemptions:
+                  type: integer
+                  nullable: true
+                maxRedemptionsPerUser:
+                  type: integer
+                validFrom:
+                  type: string
+                  format: date-time
+                  nullable: true
+                validUntil:
+                  type: string
+                  format: date-time
+                  nullable: true
+                active:
+                  type: boolean
+                  description: Desired status for setActive.
+      responses:
+        '200':
+          description: Created or updated promotion.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Disabled, duplicate, stale revision, or unsupported change to a historical code.
+        '503':
+          description: Audit unavailable or change unconfirmed.
   /api/admin/print/manual:
     post:
       tags: [Tickets]
@@ -1756,30 +1756,15 @@ paths:
           format: uuid
     post:
       tags: [Admin Users]
-      summary: Grant manual credits to a user
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AssignCreditsRequest'
+      summary: Retired legacy credit assignment
+      deprecated: true
       responses:
-        '200':
-          description: Balance adjustment confirmation.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AssignCreditsResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use Add balance on the customer page.
   /api/admin/users/{id}/stories:
     parameters:
       - name: id
@@ -2375,31 +2360,11 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     post:
-      tags: [Promotion Codes]
-      summary: Create a promotion code
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PromotionCodeCreateRequest'
+      summary: Retired legacy credit write
+      deprecated: true
       responses:
-        '201':
-          description: Promotion code created.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PromotionCode'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/admin/promotion-codes/{id}:
     parameters:
       - name: id
@@ -2431,63 +2396,31 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
     put:
-      tags: [Promotion Codes]
-      summary: Edit an unused promotion code
-      description: Updates any create-time field only when the promotion code has no redemptions.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PromotionCodeCreateRequest'
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated promotion code with aggregates.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  promotionCode:
-                    $ref: '#/components/schemas/PromotionCodeDetail'
-                required: [promotionCode]
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
     delete:
-      tags: [Promotion Codes]
-      summary: Delete an inactive unused promotion code
-      description: Hard-deletes only inactive promotion codes with no redemptions.
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Promotion code deleted.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                required: [success]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/admin/promotion-codes/{id}/toggle:
     parameters:
       - name: id
@@ -2497,27 +2430,18 @@ paths:
           type: string
           format: uuid
     post:
-      tags: [Promotion Codes]
-      summary: Toggle promotion code active flag
+      summary: Retired legacy credit write
+      deprecated: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated promotion code state.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  promotionCode:
-                    $ref: '#/components/schemas/PromotionCode'
-                required: [promotionCode]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '410':
+          description: Retired. Use the Admin Direct payments screen for euro adjustments.
   /api/admin/promotion-codes/{id}/redemptions:
     parameters:
       - name: id
@@ -4134,7 +4058,15 @@ components:
               type: string
             creditBalance:
               type: integer
-      required: [creditBalance]
+              deprecated: true
+              description: Historical compatibility field in credits.
+            legacyCreditBalance:
+              type: integer
+              description: Historical balance in credits.
+            balanceCents:
+              type: integer
+              description: Current euro balance in integer cents.
+          required: [creditBalance, legacyCreditBalance, balanceCents]
     UserCreditHistoryEntry:
       type: object
       properties:
@@ -4166,7 +4098,11 @@ components:
             $ref: '#/components/schemas/UserCreditHistoryEntry'
         currentBalance:
           type: integer
-      required: [creditHistory, currentBalance]
+          deprecated: true
+          description: Historical compatibility field in credits.
+        legacyCreditBalance:
+          type: integer
+      required: [creditHistory, currentBalance, legacyCreditBalance]
     AssignCreditsRequest:
       type: object
       properties:
@@ -4454,6 +4390,10 @@ components:
           type: string
         creditAmount:
           type: integer
+          nullable: true
+        amountCents:
+          type: integer
+          nullable: true
         maxGlobalRedemptions:
           type: integer
           nullable: true
@@ -4536,6 +4476,10 @@ components:
           type: string
         creditsGranted:
           type: integer
+          nullable: true
+        grantedCents:
+          type: integer
+          nullable: true
         redeemedAt:
           type: string
           format: date-time

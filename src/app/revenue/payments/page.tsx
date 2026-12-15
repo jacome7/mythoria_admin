@@ -1,6 +1,12 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
+import {
+  CustomerBalance,
+  eur,
+  paymentCommand as command,
+  type WalletOverview,
+} from '@/components/CustomerBalance';
 
 type Order = {
   id: string;
@@ -19,63 +25,62 @@ type Order = {
   stripeFeeCents?: number | null;
   createdAt: string;
 };
-type Overview = {
+type Overview = WalletOverview & {
   orders: Order[];
-  wallet: { balanceCents: number } | null;
-  ledger: { at: string; kind: string; amountCents: number; orderId?: string }[];
   prices: Record<string, number>;
   print: Record<string, { firstCopy: number; extraCopy: number }>;
   ground: number;
   extraChapter: number;
 };
-const eur = (n: number) =>
-  new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(n / 100);
-async function command(data: object) {
-  const response = await fetch('/api/admin/direct-payments', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error);
-  return body;
-}
-
 export default function DirectPayments() {
   useAdminAuth();
   const [authorId, setAuthor] = useState('');
   const [data, setData] = useState<Overview>();
+  const [ticketId, setTicketId] = useState<string>();
+  const lookup = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{
-    operation: 'refund' | 'grant' | 'failedEdit';
+    operation: 'refund';
     orderId?: string;
-    authorId?: string;
-    jobId?: string;
+
     requestKey: string;
     max: number;
   }>();
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
-  async function load(id: string, mutationOutcome?: string) {
+  const load = useCallback(async (id: string, mutationOutcome?: string) => {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
     setBusy(true);
+    setAuthor(id);
     try {
-      setData(await command({ operation: 'overview', authorId: id || undefined }));
-      setAuthor(id);
+      const result = await command(
+        { operation: 'overview', authorId: id || undefined },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setData(result);
       setNotice(mutationOutcome ?? '');
     } catch (e) {
+      if (controller.signal.aborted) return;
+      setData(undefined);
       setNotice(
         mutationOutcome === undefined
           ? (e as Error).message
           : `${mutationOutcome}. Could not refresh the overview. Use Look up to refresh it.`,
       );
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
-  }
-  useEffect(() => {
-    void load('');
   }, []);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    void Promise.resolve().then(() => setTicketId(params.get('ticketId') ?? undefined));
+    void load(params.get('authorId') ?? '');
+    return () => lookup.current?.abort();
+  }, [load]);
   const cents = Math.round(Number(amount) * 100);
   return (
     <main className="container mx-auto max-w-6xl p-6 space-y-5">
@@ -83,6 +88,12 @@ export default function DirectPayments() {
         Revenue
       </a>
       <h1 className="text-3xl font-bold">Direct payments</h1>
+      {ticketId && (
+        <p>
+          Reconciliation for ticket {ticketId}. Match the actual receipt to its payment record
+          before taking a financial action.
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -92,6 +103,7 @@ export default function DirectPayments() {
       >
         <input
           className="input w-96"
+          disabled={busy}
           aria-label="Author UUID"
           placeholder="Author UUID, or leave empty for all orders"
           value={authorId}
@@ -125,34 +137,18 @@ export default function DirectPayments() {
               copy
             </p>
           </details>
-          {data.wallet && (
-            <div>
-              <strong>Balance {eur(data.wallet.balanceCents)}</strong>{' '}
-              <button
-                className="btn btn-sm"
-                onClick={() => {
-                  setAmount('');
-                  setReason('');
-                  setPending({
-                    operation: 'grant',
-                    authorId,
-                    max: 100000,
-                    requestKey: crypto.randomUUID(),
-                  });
-                }}
-              >
-                Grant balance
-              </button>
-              <details>
-                <summary>Balance history</summary>
-                {data.ledger.map((e, i) => (
-                  <p key={i}>
-                    {e.at} · {e.kind} · {eur(e.amountCents)} · {e.orderId}
-                  </p>
-                ))}
-              </details>
-            </div>
+          {data.customer && data.customer.authorId === authorId && (
+            <CustomerBalance
+              overview={data}
+              disabled={busy || !!pending}
+              refresh={async () => {
+                const selection = lookup.current;
+                const updated = await command({ operation: 'overview', authorId });
+                if (lookup.current === selection && !selection?.signal.aborted) setData(updated);
+              }}
+            />
           )}
+          {!!authorId && !busy && !data.customer && <p>No customer found for this author ID.</p>}
           {pending && (
             <form
               className="card bg-base-200 p-4 gap-3"
@@ -177,12 +173,7 @@ export default function DirectPayments() {
                 }
               }}
             >
-              <strong>
-                {pending.operation === 'refund'
-                  ? 'Refund to the original payment method'
-                  : 'Add promotional balance'}{' '}
-                · {pending.orderId || pending.authorId}
-              </strong>
+              <strong>Refund to the original payment method · {pending.orderId}</strong>
               <input
                 type="number"
                 step="0.01"

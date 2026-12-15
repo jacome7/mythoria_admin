@@ -53,7 +53,10 @@ export default function CampaignProgress({
           <MetricCard title="Unique opens" metric={successMetrics.measured.opens} approximate />
           <MetricCard title="Unique clicks" metric={successMetrics.measured.clicks} />
           <MetricCard title="Accounts created" metric={successMetrics.measured.accounts} />
-          <MetricCard title="Credit buyers" metric={successMetrics.measured.creditBuyers} />
+          <MetricCard
+            title="Paying customers"
+            metric={successMetrics.measured.payingCustomers ?? successMetrics.measured.creditBuyers}
+          />
         </div>
         <p className="text-xs text-base-content/50 mt-2">
           Measured from {successMetrics.measured.sent.toLocaleString()} tracking-enabled sends.
@@ -75,8 +78,11 @@ export default function CampaignProgress({
               metric={successMetrics.historicalEstimate.accounts}
             />
             <MetricCard
-              title="Estimated credit buyers"
-              metric={successMetrics.historicalEstimate.creditBuyers}
+              title="Estimated paying customers"
+              metric={
+                successMetrics.historicalEstimate.payingCustomers ??
+                successMetrics.historicalEstimate.creditBuyers
+              }
             />
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { retiredCreditWrite } from '@/lib/retired-credit-write';
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { adminService } from '@/db/services';
@@ -53,42 +54,4 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    // Check if user is authenticated and authorized
-    const session = await auth();
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // Check if user has admin access
-    const isAllowedDomain = ALLOWED_DOMAINS.some((domain) => session.user?.email?.endsWith(domain));
-
-    if (!isAllowedDomain) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-
-    const body = await request.json();
-    const { serviceCode, credits, isActive } = body;
-
-    // Validate required fields
-    if (!serviceCode || credits === undefined || isActive === undefined) {
-      return NextResponse.json(
-        { error: 'Missing required fields: serviceCode, credits, isActive' },
-        { status: 400 },
-      );
-    }
-
-    // Create new service
-    const newService = await adminService.createPricingService({
-      serviceCode,
-      credits,
-      isActive,
-    });
-
-    return NextResponse.json(newService, { status: 201 });
-  } catch (error) {
-    console.error('Error creating service:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-  }
-}
+export const POST = retiredCreditWrite;

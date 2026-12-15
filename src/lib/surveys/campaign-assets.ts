@@ -98,7 +98,7 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
         subject: "Help write Mythoria's next chapter, gift inside",
         preheader: 'Help shape what comes next, and pick a free PDF or audiobook as thanks.',
         before: [
-          'You picked up credits on Mythoria, and that means a lot. Thank you, truly.',
+          'You made a purchase on Mythoria, and that means a lot. Thank you, truly.',
           "Now we'd love your help writing our next chapter: what made you decide to buy, how it went, and what would make Mythoria better for you. It takes about {{surveyMinutes}} minutes.",
         ],
         cta: 'Help write the next chapter',
@@ -120,9 +120,9 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
     gift: {
       title: 'Your thank-you gift',
       body: {
-        C1: 'Finish the survey and, once you publish your first story, pick a free **print-ready PDF** or **narrated audiobook** of it. On us, no credits needed.',
-        C2: 'Finish the survey and pick a free **print-ready PDF** or **narrated audiobook** of one of your published stories. On us, no credits needed.',
-        C3: 'Finish the survey and pick a free **print-ready PDF** or **narrated audiobook** of one of your stories. No published story yet? No rush: the gift unlocks as soon as you publish one. On us, no credits needed.',
+        C1: 'Finish the survey and, once you publish your first story, pick a free **print-ready PDF** or **narrated audiobook** of it. On us.',
+        C2: 'Finish the survey and pick a free **print-ready PDF** or **narrated audiobook** of one of your published stories. On us.',
+        C3: 'Finish the survey and pick a free **print-ready PDF** or **narrated audiobook** of one of your stories. No published story yet? No rush: the gift unlocks as soon as you publish one. On us.',
       },
     },
     deadlineNote: 'The survey is open until {{surveyDeadline}}.',
@@ -169,7 +169,7 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
         preheader:
           'Ajude a moldar o que vem a seguir e escolha um PDF ou audiolivro grátis como agradecimento.',
         before: [
-          'Adquiriu créditos na Mythoria, e isso significa muito para nós. Obrigado, a sério.',
+          'Fez uma compra na Mythoria, e isso significa muito para nós. Obrigado, a sério.',
           'Agora gostávamos da sua ajuda para escrever o nosso próximo capítulo: o que o levou a comprar, como correu e o que tornaria a Mythoria melhor para si. Demora cerca de {{surveyMinutes}} minutos.',
         ],
         cta: 'Escrever o próximo capítulo',
@@ -191,9 +191,9 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
     gift: {
       title: 'A sua oferta de agradecimento',
       body: {
-        C1: 'Conclua o inquérito e, assim que publicar a sua primeira história, escolha para ela um **PDF pronto a imprimir** ou um **audiolivro narrado**, grátis. Oferta nossa, sem gastar créditos.',
-        C2: 'Conclua o inquérito e escolha um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias publicadas, grátis. Oferta nossa, sem gastar créditos.',
-        C3: 'Conclua o inquérito e escolha um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias, grátis. Ainda sem história publicada? Sem pressa: a oferta fica disponível assim que publicar uma. Oferta nossa, sem gastar créditos.',
+        C1: 'Conclua o inquérito e, assim que publicar a sua primeira história, escolha para ela um **PDF pronto a imprimir** ou um **audiolivro narrado**, grátis. Oferta nossa.',
+        C2: 'Conclua o inquérito e escolha um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias publicadas, grátis. Oferta nossa.',
+        C3: 'Conclua o inquérito e escolha um **PDF pronto a imprimir** ou um **audiolivro narrado** de uma das suas histórias, grátis. Ainda sem história publicada? Sem pressa: a oferta fica disponível assim que publicar uma. Oferta nossa.',
       },
     },
     deadlineNote: 'O inquérito está aberto até {{surveyDeadline}}.',
@@ -244,7 +244,7 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
         preheader:
           'Ayúdanos a dar forma a lo que viene y elige un PDF o audiolibro gratis como agradecimiento.',
         before: [
-          'Te has hecho con créditos en Mythoria, y eso significa mucho para nosotros. Gracias, de verdad.',
+          'Has hecho una compra en Mythoria, y eso significa mucho para nosotros. Gracias, de verdad.',
           'Ahora nos encantaría que nos ayudaras a escribir nuestro próximo capítulo: qué te hizo decidirte a comprar, cómo fue y qué haría que Mythoria fuera mejor para ti. Te llevará unos {{surveyMinutes}} minutos.',
         ],
         cta: 'Escribir el próximo capítulo',
@@ -268,9 +268,9 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
     gift: {
       title: 'Tu regalo de agradecimiento',
       body: {
-        C1: 'Completa la encuesta y, en cuanto publiques tu primera historia, elige para ella un **PDF listo para imprimir** o un **audiolibro narrado** gratis. Invita la casa, sin gastar créditos.',
-        C2: 'Completa la encuesta y elige un **PDF listo para imprimir** o un **audiolibro narrado** gratis de una de tus historias publicadas. Invita la casa, sin gastar créditos.',
-        C3: 'Completa la encuesta y elige un **PDF listo para imprimir** o un **audiolibro narrado** gratis de una de tus historias. ¿Aún no has publicado ninguna? Sin prisa: el regalo se desbloquea en cuanto publiques una. Invita la casa, sin gastar créditos.',
+        C1: 'Completa la encuesta y, en cuanto publiques tu primera historia, elige para ella un **PDF listo para imprimir** o un **audiolibro narrado** gratis. Invita la casa.',
+        C2: 'Completa la encuesta y elige un **PDF listo para imprimir** o un **audiolibro narrado** gratis de una de tus historias publicadas. Invita la casa.',
+        C3: 'Completa la encuesta y elige un **PDF listo para imprimir** o un **audiolibro narrado** gratis de una de tus historias. ¿Aún no has publicado ninguna? Sin prisa: el regalo se desbloquea en cuanto publiques una. Invita la casa.',
       },
     },
     deadlineNote: 'La encuesta está abierta hasta el {{surveyDeadline}}.',
@@ -317,7 +317,7 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
         preheader:
           'Aidez-nous à imaginer la suite et choisissez un PDF ou un livre audio offert en remerciement.',
         before: [
-          'Vous avez fait le plein de crédits sur Mythoria, et cela compte beaucoup pour nous. Merci, sincèrement.',
+          'Vous avez fait un achat sur Mythoria, et cela compte beaucoup pour nous. Merci, sincèrement.',
           "Nous aimerions maintenant votre aide pour écrire notre prochain chapitre : ce qui vous a décidé à acheter, comment cela s'est passé, et ce qui améliorerait Mythoria pour vous. Cela prend environ {{surveyMinutes}} minutes.",
         ],
         cta: 'Écrire le prochain chapitre',
@@ -339,9 +339,9 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
     gift: {
       title: 'Votre cadeau de remerciement',
       body: {
-        C1: "Terminez le questionnaire et, dès que vous aurez publié votre première histoire, choisissez pour elle un **PDF prêt à imprimer** ou un **livre audio narré** offert. C'est cadeau, sans dépenser de crédits.",
-        C2: "Terminez le questionnaire et choisissez un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l'une de vos histoires publiées. C'est cadeau, sans dépenser de crédits.",
-        C3: "Terminez le questionnaire et choisissez un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l'une de vos histoires. Pas encore d'histoire publiée ? Pas de souci : le cadeau se débloque dès que vous en publiez une. C'est cadeau, sans dépenser de crédits.",
+        C1: "Terminez le questionnaire et, dès que vous aurez publié votre première histoire, choisissez pour elle un **PDF prêt à imprimer** ou un **livre audio narré** offert. C'est cadeau.",
+        C2: "Terminez le questionnaire et choisissez un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l'une de vos histoires publiées. C'est cadeau.",
+        C3: "Terminez le questionnaire et choisissez un **PDF prêt à imprimer** ou un **livre audio narré** offert pour l'une de vos histoires. Pas encore d'histoire publiée ? Pas de souci : le cadeau se débloque dès que vous en publiez une. C'est cadeau.",
       },
     },
     deadlineNote: "Le questionnaire est ouvert jusqu'au {{surveyDeadline}}.",
@@ -392,7 +392,7 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
         preheader:
           'Gestalte mit, was als Nächstes kommt, und wähl als Dankeschön ein kostenloses PDF oder Hörbuch.',
         before: [
-          'Du hast dir Credits bei Mythoria geholt, und das bedeutet uns viel. Danke, wirklich.',
+          'Du hast bei Mythoria eingekauft, und das bedeutet uns viel. Danke, wirklich.',
           'Jetzt hätten wir gern deine Hilfe beim nächsten Kapitel: was dich zum Kauf bewogen hat, wie es gelaufen ist und was Mythoria für dich besser machen würde. Das dauert etwa {{surveyMinutes}} Minuten.',
         ],
         cta: 'Das nächste Kapitel mitschreiben',
@@ -414,9 +414,9 @@ const COPY: Record<SurveyAssetLocale, LocaleCopy> = {
     gift: {
       title: 'Dein Dankeschön',
       body: {
-        C1: 'Schließ die Umfrage ab und wähl, sobald du deine erste Geschichte veröffentlicht hast, ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** davon. Geht auf uns, ganz ohne Credits.',
-        C2: 'Schließ die Umfrage ab und wähl ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** einer deiner veröffentlichten Geschichten. Geht auf uns, ganz ohne Credits.',
-        C3: 'Schließ die Umfrage ab und wähl ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** einer deiner Geschichten. Noch keine Geschichte veröffentlicht? Kein Stress: Das Geschenk wird freigeschaltet, sobald du eine veröffentlichst. Geht auf uns, ganz ohne Credits.',
+        C1: 'Schließ die Umfrage ab und wähl, sobald du deine erste Geschichte veröffentlicht hast, ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** davon. Geht auf uns.',
+        C2: 'Schließ die Umfrage ab und wähl ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** einer deiner veröffentlichten Geschichten. Geht auf uns.',
+        C3: 'Schließ die Umfrage ab und wähl ein kostenloses **druckfertiges PDF** oder **gesprochenes Hörbuch** einer deiner Geschichten. Noch keine Geschichte veröffentlicht? Kein Stress: Das Geschenk wird freigeschaltet, sobald du eine veröffentlichst. Geht auf uns.',
       },
     },
     deadlineNote: 'Die Umfrage ist bis zum {{surveyDeadline}} geöffnet.',

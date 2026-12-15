@@ -1,3 +1,4 @@
+import { retiredCreditWrite } from '@/lib/retired-credit-write';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { adminService } from '@/db/services';
@@ -39,27 +40,4 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const session = await auth();
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // Check if user is from allowed domain
-    const isAllowedDomain = ALLOWED_DOMAINS.some((domain) => session.user?.email?.endsWith(domain));
-
-    if (!isAllowedDomain) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-
-    const body = await request.json();
-    const newPackage = await adminService.createCreditPackage(body);
-
-    return NextResponse.json(newPackage, { status: 201 });
-  } catch (error) {
-    console.error('Error creating credit package:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-  }
-}
+export const POST = retiredCreditWrite;

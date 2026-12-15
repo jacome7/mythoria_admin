@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import { UserWallet } from '@/components/CustomerBalance';
 import Link from 'next/link';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
 
@@ -14,7 +15,8 @@ interface User {
   createdAt: string;
   lastLoginAt: string | null;
   preferredLocale: string;
-  creditBalance: number;
+  accountClosedAt: string | null;
+  clerkUserId: string;
 }
 
 interface CreditHistoryEntry {
@@ -35,26 +37,22 @@ interface UserStoryRow {
 }
 
 export default function UserDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  return <UserDetail key={id} userId={id} />;
+}
+
+function UserDetail({ userId }: { userId: string }) {
   const { session, loading } = useAdminAuth();
   const router = useRouter();
-  const params = useParams();
-  const userId = params?.id as string;
 
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreditsModalOpen, setIsCreditsModalOpen] = useState(false);
-  const [isAssignCreditsModalOpen, setIsAssignCreditsModalOpen] = useState(false);
   const [creditHistory, setCreditHistory] = useState<CreditHistoryEntry[]>([]);
   const [isCreditHistoryLoading, setIsCreditHistoryLoading] = useState(false);
-  const [isAssigningCredits, setIsAssigningCredits] = useState(false);
+  const [creditHistoryFailed, setCreditHistoryFailed] = useState(false);
   const [stories, setStories] = useState<UserStoryRow[]>([]);
   const [isStoriesLoading, setIsStoriesLoading] = useState(false);
-
-  // Form state for assigning credits
-  const [assignAmount, setAssignAmount] = useState<number>(1);
-  const [assignEventType, setAssignEventType] = useState<'refund' | 'voucher' | 'promotion'>(
-    'voucher',
-  );
 
   const fetchStories = useCallback(async () => {
     try {
@@ -101,16 +99,14 @@ export default function UserDetailPage() {
   const fetchCreditHistory = async () => {
     try {
       setIsCreditHistoryLoading(true);
+      setCreditHistoryFailed(false);
       const response = await fetch(`/api/admin/users/${userId}/credits`);
       if (response.ok) {
         const data = await response.json();
         setCreditHistory(data.creditHistory);
-        // Update user's credit balance with the latest data
-        if (user) {
-          setUser({ ...user, creditBalance: data.currentBalance });
-        }
-      }
+      } else setCreditHistoryFailed(true);
     } catch (error) {
+      setCreditHistoryFailed(true);
       console.error('Error fetching credit history:', error);
     } finally {
       setIsCreditHistoryLoading(false);
@@ -120,44 +116,6 @@ export default function UserDetailPage() {
   const handleOpenCreditsModal = () => {
     setIsCreditsModalOpen(true);
     fetchCreditHistory();
-  };
-
-  const handleAssignCredits = async () => {
-    try {
-      setIsAssigningCredits(true);
-      const response = await fetch(`/api/admin/users/${userId}/assign-credits`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          amount: assignAmount,
-          eventType: assignEventType,
-        }),
-      });
-
-      if (response.ok) {
-        const result = await response.json();
-        // Update user's credit balance
-        if (user) {
-          setUser({ ...user, creditBalance: result.newBalance });
-        }
-        // Close modal and reset form
-        setIsAssignCreditsModalOpen(false);
-        setAssignAmount(1);
-        setAssignEventType('voucher');
-        // Show success message (you could add a toast notification here)
-        alert(result.message);
-      } else {
-        const error = await response.json();
-        alert(`Error: ${error.error}`);
-      }
-    } catch (error) {
-      console.error('Error assigning credits:', error);
-      alert('Error assigning credits');
-    } finally {
-      setIsAssigningCredits(false);
-    }
   };
 
   const formatDate = (dateString: string) => {
@@ -297,31 +255,13 @@ export default function UserDetailPage() {
             </div>
           </div>
 
-          {/* Credits Information */}
-          <div className="card bg-base-200 shadow-xl">
+          <div className="card bg-base-200 shadow-xl min-w-0">
             <div className="card-body">
-              <h2 className="card-title">Credits</h2>
-              <div className="space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="font-semibold">Available Credits:</span>
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleOpenCreditsModal}
-                    aria-label="View credit history"
-                  >
-                    {user.creditBalance} Credits
-                  </button>
-                </div>
-
-                <div className="card-actions justify-end">
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => setIsAssignCreditsModalOpen(true)}
-                  >
-                    Assign Credits
-                  </button>
-                </div>
-              </div>
+              <h2 className="card-title">Customer balance</h2>
+              <UserWallet key={user.authorId} authorId={user.authorId} />
+              <button className="link text-sm self-start" onClick={handleOpenCreditsModal}>
+                Legacy credit history
+              </button>
             </div>
           </div>
         </div>
@@ -376,12 +316,21 @@ export default function UserDetailPage() {
       {isCreditsModalOpen && (
         <div className="modal modal-open">
           <div className="modal-box max-w-4xl">
-            <h3 className="font-bold text-lg mb-4">Credit History</h3>
+            <h3 className="font-bold text-lg mb-4">Legacy credit history (read-only)</h3>
 
             {isCreditHistoryLoading ? (
               <div className="flex justify-center items-center py-8">
                 <span className="loading loading-spinner loading-lg"></span>
               </div>
+            ) : creditHistoryFailed ? (
+              <p role="alert">
+                History is unavailable.{' '}
+                <button className="link" onClick={fetchCreditHistory}>
+                  Try again
+                </button>
+              </p>
+            ) : creditHistory.length === 0 ? (
+              <p>No legacy credit movements.</p>
             ) : (
               <>
                 <div className="overflow-x-auto max-h-96 overflow-y-auto">
@@ -411,81 +360,11 @@ export default function UserDetailPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="mt-6 p-4 bg-base-200 rounded-lg">
-                  <div className="flex justify-between items-center">
-                    <span className="text-lg font-semibold">Available Credits</span>
-                    <span className="text-xl font-bold text-primary">
-                      {user.creditBalance} Credits
-                    </span>
-                  </div>
-                </div>
               </>
             )}
             <div className="modal-action">
               <button className="btn btn-ghost" onClick={() => setIsCreditsModalOpen(false)}>
                 Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Assign Credits Modal */}
-      {isAssignCreditsModalOpen && (
-        <div className="modal modal-open">
-          <div className="modal-box">
-            <h3 className="font-bold text-lg mb-4">Assign Credits</h3>
-
-            <div className="form-control w-full mb-4">
-              <label className="label">
-                <span className="label-text">Amount (1-200 credits)</span>
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="200"
-                value={assignAmount}
-                onChange={(e) => setAssignAmount(parseInt(e.target.value) || 1)}
-                className="input input-bordered w-full"
-                placeholder="Enter amount"
-              />
-            </div>
-
-            <div className="form-control w-full mb-6">
-              <label className="label">
-                <span className="label-text">Event Type</span>
-              </label>
-              <select
-                value={assignEventType}
-                onChange={(e) =>
-                  setAssignEventType(e.target.value as 'refund' | 'voucher' | 'promotion')
-                }
-                className="select select-bordered w-full"
-              >
-                <option value="voucher">Voucher</option>
-                <option value="refund">Refund</option>
-                <option value="promotion">Promotion</option>
-              </select>
-            </div>
-
-            <div className="modal-action">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setIsAssignCreditsModalOpen(false)}
-                disabled={isAssigningCredits}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={handleAssignCredits}
-                disabled={isAssigningCredits || assignAmount < 1 || assignAmount > 200}
-              >
-                {isAssigningCredits ? (
-                  <span className="loading loading-spinner loading-sm"></span>
-                ) : (
-                  'Assign Credits'
-                )}
               </button>
             </div>
           </div>

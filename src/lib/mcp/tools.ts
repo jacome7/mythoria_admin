@@ -144,24 +144,13 @@ type FaqUpdateInput = {
   isPublished?: boolean;
 };
 
-type PromoCreateInput = {
-  code: string;
-  type: string;
-  creditAmount: number;
-  maxGlobalRedemptions?: number | null;
-  maxRedemptionsPerUser?: number;
-  validFrom?: string | null;
-  validUntil?: string | null;
-  active?: boolean;
-};
-
 export function registerMcpTools(server: McpServer, recoveryActor?: string) {
   // -----------------------------------------------------
   // Group A & B: Stats & Server Status
   // -----------------------------------------------------
   server.tool(
     'get_project_statistics',
-    'Get project KPIs. With no arguments: { users, stories, openTickets } only. With range or startDate/endDate: adds window summary (registrations, revenue, credits, AI costs, stories, tickets). Set includeDaily for merged per-day (or per-month for forever) buckets. Currency: revenue from payment orders; AI cost in EUR.',
+    'Get project KPIs. With no arguments: { users, stories, openTickets } only. Supply a range or start and end dates for registrations, EUR revenue, direct order value and wallet grants in cents, service actions, historical credit activity, AI costs, stories, and tickets. Set includeDaily for daily buckets or monthly buckets for forever.',
     getProjectStatisticsFields,
     async (args) => {
       try {
@@ -250,77 +239,18 @@ export function registerMcpTools(server: McpServer, recoveryActor?: string) {
 
   server.tool(
     'get_user_details',
-    'Get full details of a user by their ID, including credits.',
+    'Get user details by ID, including current euro balance in cents and the historical credit balance.',
     { id: z.string() },
     async ({ id }) => {
       try {
         const { adminService } = await import('@/db/services');
+        const { getUserEuroBalanceCents } = await import('@/db/services/direct-wallet');
         const user = await adminService.getUserById(id);
-        const credits = await adminService.getUserCreditBalance(id);
-        return { content: [{ type: 'text', text: JSON.stringify({ user, credits }) }] };
-      } catch (e: unknown) {
-        return { isError: true, content: [{ type: 'text', text: `Error: ${toolErr(e)}` }] };
-      }
-    },
-  );
-
-  server.tool(
-    'update_user_credits',
-    'Update user credits by assigning an amount.',
-    {
-      authorId: z.string(),
-      amount: z.number(),
-      eventType: z.enum(['refund', 'voucher', 'promotion']),
-    },
-    async ({ authorId, amount, eventType }) => {
-      try {
-        const { adminService } = await import('@/db/services');
-        const { notificationClient } = await import('@/lib/notifications/client');
-
-        const user = (await adminService.getUserById(authorId)) as
-          | { email: string; displayName: string; preferredLocale?: string; authorId: string }
-          | undefined;
-        if (!user) {
-          return {
-            isError: true,
-            content: [{ type: 'text', text: `Error: User ${authorId} not found.` }],
-          };
-        }
-
-        const creditEventId = await adminService.assignCreditsToUser(authorId, amount, eventType);
-
-        let warning: string | undefined;
-
-        if (eventType === 'refund') {
-          const notifyResult = await notificationClient.sendCreditRefundNotification({
-            email: user.email,
-            name: user.displayName,
-            credits: amount,
-            preferredLocale: user.preferredLocale,
-            authorId: user.authorId,
-            entityId: creditEventId,
-          });
-          if (!notifyResult.success) {
-            warning = `Credits assigned but refund email failed: ${notifyResult.error}`;
-          }
-        } else if (eventType === 'voucher') {
-          const notifyResult = await notificationClient.sendCreditsAddedNotification({
-            email: user.email,
-            name: user.displayName,
-            credits: amount,
-            preferredLocale: user.preferredLocale,
-            authorId: user.authorId,
-            source: 'voucher',
-            entityId: creditEventId,
-          });
-          if (!notifyResult.success) {
-            warning = `Credits assigned but voucher email failed: ${notifyResult.error}`;
-          }
-        }
-
-        const result = `Successfully assigned ${amount} credits to ${authorId}.`;
+        const [balanceCents, legacyCredits] = user
+          ? await Promise.all([getUserEuroBalanceCents(id), adminService.getUserCreditBalance(id)])
+          : [null, null];
         return {
-          content: [{ type: 'text', text: warning ? `${result} Warning: ${warning}` : result }],
+          content: [{ type: 'text', text: JSON.stringify({ user, balanceCents, legacyCredits }) }],
         };
       } catch (e: unknown) {
         return { isError: true, content: [{ type: 'text', text: `Error: ${toolErr(e)}` }] };
@@ -915,7 +845,7 @@ export function registerMcpTools(server: McpServer, recoveryActor?: string) {
   // -----------------------------------------------------
   server.tool(
     'get_promo_code_details',
-    'Get promo code details.',
+    'Read promotion code terms and redemption totals. Euro amounts are integer cents and old credit amounts are historical.',
     { id: z.string() },
     async ({ id }) => {
       try {
@@ -928,45 +858,16 @@ export function registerMcpTools(server: McpServer, recoveryActor?: string) {
     },
   );
 
-  server.tool(
-    'create_promo_code',
-    'Create a new promo code.',
-    { payload: recordPayload },
-    async ({ payload }) => {
-      try {
-        const { adminService } = await import('@/db/services');
-        const created = await adminService.createPromotionCode(payload as PromoCreateInput);
-        return { content: [{ type: 'text', text: JSON.stringify(created) }] };
-      } catch (e: unknown) {
-        return { isError: true, content: [{ type: 'text', text: `Error: ${toolErr(e)}` }] };
-      }
-    },
-  );
   // -----------------------------------------------------
   server.tool(
     'list_promo_codes',
-    'List promo codes.',
+    'List euro promotion codes and historical credit-era codes. Read only.',
     { query: z.string().optional() },
     async ({ query }) => {
       try {
         const { adminService } = await import('@/db/services');
         const list = await adminService.getPromotionCodes(1, 10, query);
         return { content: [{ type: 'text', text: JSON.stringify(list) }] };
-      } catch (e: unknown) {
-        return { isError: true, content: [{ type: 'text', text: `Error: ${toolErr(e)}` }] };
-      }
-    },
-  );
-
-  server.tool(
-    'toggle_promo_code',
-    'Toggle a promo code active status.',
-    { id: z.string() },
-    async ({ id }) => {
-      try {
-        const { adminService } = await import('@/db/services');
-        const code = await adminService.togglePromotionCodeActive(id);
-        return { content: [{ type: 'text', text: JSON.stringify(code) }] };
       } catch (e: unknown) {
         return { isError: true, content: [{ type: 'text', text: `Error: ${toolErr(e)}` }] };
       }
