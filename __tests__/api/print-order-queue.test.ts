@@ -68,6 +68,7 @@ function mockTables() {
     }),
   } as never);
   jest.mocked(getMythoriaDb).mockReturnValue({
+    execute: async () => ({ rows: [] }),
     select: () => ({
       from: (table: PgTable) => {
         switch (getTableName(table)) {

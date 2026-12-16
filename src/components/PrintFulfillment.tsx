@@ -1,5 +1,7 @@
 'use client';
 
+import type { PrintPurchase } from '@/services/ticket-print-purchases';
+import { FasterDeliveryBadge, TicketPrice } from '@/components/TicketPrice';
 import Link from 'next/link';
 import { eur } from '@/components/CustomerBalance';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -1323,6 +1325,7 @@ function ProofLayout({
 }
 
 export function PrintFulfillment({
+  printPurchase,
   onDispatched,
   ticketId,
   ticketStatus,
@@ -1337,6 +1340,7 @@ export function PrintFulfillment({
 }: {
   ticketId: string;
   ticketStatus: string;
+  printPurchase?: PrintPurchase;
   ticketCreatedAt?: string;
   owner?: ReactNode;
   details?: ReactNode;
@@ -1581,6 +1585,7 @@ export function PrintFulfillment({
   return (
     <div className="space-y-5 text-sm wrap-anywhere">
       <header className="space-y-2">
+        {(printPurchase?.faster || fasterDelivery) && <FasterDeliveryBadge />}
         <h1 className="text-2xl sm:text-3xl font-bold">{view?.title || 'Print order'}</h1>
         {view && (
           <p>
@@ -1600,6 +1605,7 @@ export function PrintFulfillment({
           {controls}
           <div className="sm:ml-auto">{owner}</div>
         </div>
+        {printPurchase && <TicketPrice purchase={printPurchase} />}
         {showDescription && <p className="whitespace-pre-wrap">{description}</p>}
       </header>
       {message && (

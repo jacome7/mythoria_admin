@@ -1,3 +1,4 @@
+import { withPrintPurchases } from './ticket-print-purchases';
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getBackofficeDb, getMythoriaDb } from '@/db';
@@ -443,6 +444,7 @@ async function collectPrintOrderPage(
   };
 }
 
-export function getPrintOrderQueue(query: PrintOrderQueueQuery) {
-  return collectPrintOrderPage(streamPrintOrderSummaries(), query);
+export async function getPrintOrderQueue(query: PrintOrderQueueQuery) {
+  const page = await collectPrintOrderPage(streamPrintOrderSummaries(), query);
+  return { ...page, data: await withPrintPurchases(page.data) };
 }

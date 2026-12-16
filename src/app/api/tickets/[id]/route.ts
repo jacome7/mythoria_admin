@@ -1,3 +1,4 @@
+import { withPrintPurchases } from '@/services/ticket-print-purchases';
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { TicketService } from '@/lib/ticketing/service';
@@ -33,7 +34,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'Ticket not found' }, { status: 404 });
     }
 
-    return NextResponse.json(ticket);
+    return NextResponse.json((await withPrintPurchases([ticket]))[0]);
   } catch (error) {
     console.error('Error fetching ticket:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -98,7 +99,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'Ticket not found' }, { status: 404 });
     }
 
-    return NextResponse.json(updatedTicket);
+    return NextResponse.json((await withPrintPurchases([updatedTicket]))[0]);
   } catch (error) {
     console.error('Error updating ticket:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

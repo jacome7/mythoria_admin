@@ -1,3 +1,4 @@
+import { withPrintPurchases } from '@/services/ticket-print-purchases';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest, unauthorizedResponse } from '@/lib/auth/middleware';
 import { TicketService } from '@/lib/ticketing/service';
@@ -32,7 +33,7 @@ export async function GET(request: NextRequest) {
     const tickets = await TicketService.getTickets(filters);
 
     return NextResponse.json({
-      data: tickets,
+      data: auth.source === 'session' ? await withPrintPurchases(tickets) : tickets,
       pagination: {
         page: filters.page,
         limit: filters.limit,

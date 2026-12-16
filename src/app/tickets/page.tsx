@@ -6,9 +6,12 @@ import { useRouter } from 'next/navigation';
 import { getDisplaySubject, getFormattedTicketNumber } from '@/lib/ticketing/utils';
 import { formatAdminDate } from '@/lib/date-utils';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
+import type { PrintPurchase } from '@/services/ticket-print-purchases';
+import { FasterDeliveryBadge, TicketPrice } from '@/components/TicketPrice';
 import { TicketNavigation } from '@/components/TicketNavigation';
 
 interface Ticket {
+  printPurchase?: PrintPurchase;
   id: string;
   category: 'contact' | 'print_request' | 'payment_request' | 'other';
   type: 'contact' | 'print_request' | 'payment_request' | 'other';
@@ -53,6 +56,7 @@ export default function TicketsPage() {
         // Transform API data to match frontend interface
         const transformedTickets = (apiData.data || []).map(
           (ticket: {
+            printPurchase?: PrintPurchase;
             id: string;
             category: string;
             subject: string;
@@ -63,6 +67,7 @@ export default function TicketsPage() {
             updatedAt: string;
           }) => ({
             id: ticket.id,
+            printPurchase: ticket.printPurchase,
             type: ticket.category as Ticket['type'],
             subject: ticket.subject,
             status: ticket.status as Ticket['status'],
@@ -293,14 +298,24 @@ export default function TicketsPage() {
                     {tickets.map((ticket) => (
                       <tr
                         key={ticket.id}
-                        className="cursor-pointer hover"
+                        className={
+                          ticket.printPurchase?.faster
+                            ? 'cursor-pointer hover bg-orange-500/10 border-l-4 border-orange-500'
+                            : 'cursor-pointer hover'
+                        }
                         onClick={() => {
                           router.push(`/tickets/${ticket.id}`);
                         }}
                       >
                         <td className="font-mono text-sm">{getFormattedTicketNumber(ticket.id)}</td>
                         <td>
-                          <div className="font-medium">{getDisplaySubject(ticket)}</div>
+                          <div className="flex flex-wrap items-center gap-2 font-medium">
+                            {ticket.printPurchase?.faster && <FasterDeliveryBadge />}
+                            {getDisplaySubject(ticket)}
+                          </div>
+                          {ticket.printPurchase && (
+                            <TicketPrice purchase={ticket.printPurchase} compact />
+                          )}
                           {ticket.description && (
                             <div className="text-sm text-base-content/70 truncate max-w-[14rem] md:max-w-xs">
                               {ticket.description}

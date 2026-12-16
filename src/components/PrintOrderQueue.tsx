@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { FiBookOpen } from 'react-icons/fi';
 import { formatAdminDateTime } from '@/lib/date-utils';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
+import { FasterDeliveryBadge, TicketPrice } from './TicketPrice';
 import type { PrintOrderQueueResponse, PrintOrderQueueRow } from '@/lib/print-order-queue';
 import { printOrderGroupLabels, printOrderGroups } from '@/lib/print-order-state';
 
@@ -150,11 +151,18 @@ function QueueOrder({ order }: { order: PrintOrderQueueRow }) {
   const country = order.destinationCountry;
 
   return (
-    <li className="rounded-box border border-base-300 bg-base-100 px-4 py-3">
+    <li
+      className={`rounded-box border bg-base-100 px-4 py-3 ${order.printPurchase?.faster ? 'border-orange-500 border-l-4' : 'border-base-300'}`}
+    >
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start lg:gap-5">
         <div className="flex min-w-0 items-center gap-3">
           <CoverThumbnail key={order.thumbnailUrl} source={order.thumbnailUrl} />
           <div className="min-w-0">
+            {order.printPurchase?.faster && (
+              <div className="mb-1">
+                <FasterDeliveryBadge />
+              </div>
+            )}
             <Link
               href={`/tickets/${order.ticketId}`}
               prefetch={false}
@@ -166,6 +174,7 @@ function QueueOrder({ order }: { order: PrintOrderQueueRow }) {
             <p className="font-mono text-xs break-all text-base-content/70">
               {order.orderReference}
             </p>
+            {order.printPurchase && <TicketPrice purchase={order.printPurchase} compact />}
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm sm:grid-cols-3 xl:grid-cols-[1fr_auto_1fr_1.5fr_1fr_1fr]">

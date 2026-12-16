@@ -2,7 +2,15 @@
 
 For the manager's step-by-step procedure, field requirements and recovery paths, see [Submit a physical book to Lulu](how-to/submit-a-lulu-print-order.md). See also the [manager experience review](lulu-manager-experience.md).
 
-Updated 2026-12-15. See [automatic release for paid Lulu orders](#automatic-release-for-paid-lulu-orders) for the Phase 4 workflow.
+Updated 2026-12-16.
+
+## Customer payment and faster delivery
+
+In **Customer tickets** and **Print orders**, expand **Customer paid** to see the breakdown. The ticket also shows it below the order controls. The orange lightning badge marks a purchased **Faster delivery** upgrade, independent of ticket priority and supplier quotes.
+
+The Admin session reads linked purchases in one batch per page. The December 2026 euro tariff in `src/services/ticket-print-purchases.ts` follows the WebApp direct payment catalogue. Extra chapters above four apply to each A5 copy. The delivery supplement applies once. Only show itemized amounts when they match the recorded payment total. Keep Stripe refunds separate and historical credits in their original units. Staff orders and proofs have no customer payment.
+
+See [automatic release for paid Lulu orders](#automatic-release-for-paid-lulu-orders) for the Phase 4 workflow.
 
 ### Order entry and delivery
 

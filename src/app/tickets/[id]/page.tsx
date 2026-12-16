@@ -8,6 +8,7 @@ import { formatAdminDateTime } from '@/lib/date-utils';
 import { useAdminAuth } from '@/lib/hooks/useAdminAuth';
 import type { TicketMetadata, TicketPaymentPackage } from '@/lib/ticketing/types';
 import { AdminPrintOrderEntry } from '@/components/AdminLuluOrderForm';
+import type { PrintPurchase } from '@/services/ticket-print-purchases';
 import { PrintFulfillment } from '@/components/PrintFulfillment';
 import { PrintTicketOwner } from '@/components/PrintTicketOwner';
 
@@ -15,6 +16,7 @@ const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
 const EURO_FORMATTER = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EUR' });
 
 interface Ticket {
+  printPurchase?: PrintPurchase;
   id: string;
   userId?: string | null;
   category: 'contact' | 'print_request' | 'payment_request' | 'other';
@@ -101,6 +103,7 @@ export default function TicketDetailPage() {
             customerEmail,
             customerName,
             metadata: apiData.metadata,
+            printPurchase: apiData.printPurchase,
             author: apiData.author
               ? {
                   ...apiData.author,
@@ -253,6 +256,7 @@ export default function TicketDetailPage() {
           customerEmail,
           customerName,
           metadata: apiData.metadata,
+          printPurchase: apiData.printPurchase,
           author: apiData.author
             ? {
                 ...apiData.author,
@@ -584,6 +588,7 @@ export default function TicketDetailPage() {
     if (ticket && metadata.printRequestId) {
       return (
         <PrintFulfillment
+          printPurchase={ticket.printPurchase}
           key={ticketId}
           ticketId={ticketId}
           ticketStatus={ticket.status}

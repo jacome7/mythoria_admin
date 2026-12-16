@@ -41,6 +41,8 @@ describe('TicketDetailPage - User Email Link', () => {
           ? {
               data: {
                 title: 'Book title',
+                deliveryPriority: 'faster',
+                fasterDeliveryCents: 900,
                 status: 'held',
                 provider: 'lulu',
                 copies: 1,
@@ -55,6 +57,10 @@ describe('TicketDetailPage - User Email Link', () => {
             : {
                 id,
                 category: 'print_request',
+                printPurchase: {
+                  faster: true,
+                  payment: { total: 3600, stripe: 3600, wallet: 0, refunded: 0 },
+                },
                 status: 'open',
                 priority: 'medium',
                 createdAt,
@@ -66,6 +72,8 @@ describe('TicketDetailPage - User Email Link', () => {
     global.fetch = fetchMock;
     render(<TicketDetailPage />);
     expect(await screen.findByRole('heading', { name: 'Book title' })).toBeVisible();
+    expect(screen.getByText('Faster delivery')).toBeVisible();
+    expect(screen.getByText('Customer paid €36.00')).toBeVisible();
     expect(screen.queryByText('Quick Actions')).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Ticket status' })).toHaveValue('open');
     fireEvent.change(screen.getByLabelText('Ticket comment'), { target: { value: 'Review this' } });

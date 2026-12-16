@@ -1,3 +1,4 @@
+import type { PrintPurchase } from '@/services/ticket-print-purchases';
 import type { PrintOrderGroup } from '@/lib/print-order-state';
 import type { TicketStatus } from '@/db/schema/tickets';
 
@@ -8,6 +9,7 @@ export type PrintOrderPurpose = (typeof printOrderPurposes)[number];
 export type PrintOrderSort = (typeof printOrderSorts)[number];
 
 export interface PrintOrderQueueRow {
+  printPurchase?: PrintPurchase;
   ticketId: string;
   ticketStatus: TicketStatus;
   printRequestId: string | null;
