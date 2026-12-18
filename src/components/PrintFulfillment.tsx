@@ -113,9 +113,16 @@ interface PrintView {
     issues?: string[];
     proofIdentity?: string;
     canAcceptLayout?: boolean;
+    canForceAcceptLayout?: boolean;
     canFixLayout?: boolean;
     canRecheckLayout?: boolean;
-    layoutAccepted?: { actor: string; acceptedAt: string } | null;
+    layoutAccepted?: {
+      actor: string;
+      acceptedAt: string;
+      method?: 'forced';
+      justification?: string;
+      visualReviewConfirmed?: true;
+    } | null;
     findings?: PrintFinding[];
     correction?: { available: boolean; attempts: string[]; algorithm: string };
   } | null;
@@ -370,7 +377,8 @@ function Activity({
     },
     {
       at: view?.proof?.layoutAccepted?.acceptedAt,
-      label: `Proof version ${view?.proofVersion} layout accepted by ${view?.proof?.layoutAccepted?.actor}`,
+      label: `Proof version ${view?.proofVersion} layout ${view?.proof?.layoutAccepted?.method === 'forced' ? 'force accepted' : 'accepted'} by ${view?.proof?.layoutAccepted?.actor}`,
+      body: view?.proof?.layoutAccepted?.justification,
     },
     { at: view?.vendor?.createdAt, label: 'Lulu job created' },
     ...(view?.vendor?.lines?.map((line, index) => ({
@@ -1210,6 +1218,16 @@ function ProofLayout({
     !proof.layoutAccepted;
   const canFix = editable && proofIdentity && !hasCriticalFinding && proof.canFixLayout;
   const canRecheck = editable && proofIdentity && proof.canRecheckLayout;
+  const forceAccepted = proof.layoutAccepted?.method === 'forced';
+  const canForceAccept =
+    editable &&
+    proofIdentity &&
+    interiorUrl &&
+    proof.coverUrl &&
+    proof.canForceAcceptLayout &&
+    !proof.layoutAccepted &&
+    hasCriticalFinding &&
+    criticalFindings.every((finding) => finding.code === 'chapter_content_missing');
   return (
     <section className="space-y-2" aria-label="Current proof">
       {(!proof.interiorUrl || !proof.coverUrl) && (
@@ -1239,14 +1257,28 @@ function ProofLayout({
         <ul className="list-disc space-y-1 pl-5">
           {orderedFindings.map((finding, index) => (
             <li key={`${finding.code}-${index}`}>
-              <strong>{finding.severity === 'critical' ? 'Blocks printing' : 'Warning'}</strong>
+              <strong>
+                {forceAccepted && finding.code === 'chapter_content_missing'
+                  ? 'Accepted by visual review'
+                  : finding.severity === 'critical'
+                    ? 'Blocks printing'
+                    : 'Warning'}
+              </strong>
               {' · '}
               <span>{findingMessage(finding)}</span>
             </li>
           ))}
         </ul>
       )}
-      {proof.layoutAccepted && <p>Layout accepted for proof version {proofVersion}.</p>}
+      {forceAccepted ? (
+        <div className="space-y-1 rounded-box bg-base-200 p-3">
+          <p>Layout force accepted for proof version {proofVersion}.</p>
+          <p>Visually reviewed by {proof.layoutAccepted?.actor}.</p>
+          <p>{proof.layoutAccepted?.justification}</p>
+        </div>
+      ) : (
+        proof.layoutAccepted && <p>Layout accepted for proof version {proofVersion}.</p>
+      )}
       {canAccept && warnings.some((finding) => finding.code === 'inline_font_size_override') && (
         <p>Check that the affected text is readable before accepting the layout.</p>
       )}
@@ -1320,7 +1352,80 @@ function ProofLayout({
           </a>
         )}
       </div>
+      {canForceAccept && (
+        <ForceAcceptLayoutForm
+          proofVersion={proofVersion}
+          proofIdentity={proofIdentity}
+          busy={busy}
+          run={run}
+        />
+      )}
     </section>
+  );
+}
+
+function ForceAcceptLayoutForm({
+  proofVersion,
+  proofIdentity,
+  busy,
+  run,
+}: {
+  proofVersion: number;
+  proofIdentity: string;
+  busy: boolean;
+  run: (operation: string, extra?: Record<string, unknown>) => Promise<void>;
+}) {
+  const [visualReviewConfirmed, setVisualReviewConfirmed] = useState(false);
+  const [justification, setJustification] = useState('');
+
+  return (
+    <div className="space-y-3 rounded-box border border-warning bg-warning/10 p-3">
+      <h3 className="font-semibold">Manual chapter text verification</h3>
+      <p>
+        Force acceptance waives the automated chapter text verification failure for this proof.
+        Preparation resumes and, for customer orders, the purchaser receives the proof by email once
+        the remaining checks pass.
+      </p>
+      <label className="flex items-start gap-2">
+        <input
+          className="checkbox checkbox-sm"
+          type="checkbox"
+          checked={visualReviewConfirmed}
+          disabled={busy}
+          onChange={(event) => setVisualReviewConfirmed(event.target.checked)}
+        />
+        <span>
+          I visually checked the complete affected chapters against the manuscript and confirm all
+          chapter text is present and readable.
+        </span>
+      </label>
+      <label className="block space-y-1">
+        <span>Justification (required, internal)</span>
+        <textarea
+          className="textarea textarea-bordered w-full"
+          maxLength={1000}
+          value={justification}
+          disabled={busy}
+          onChange={(event) => setJustification(event.target.value)}
+        />
+      </label>
+      <button
+        className="btn btn-warning btn-sm"
+        type="button"
+        disabled={busy || !visualReviewConfirmed || !justification.trim()}
+        onClick={() => {
+          void run('forceAcceptLayout', {
+            proofVersion,
+            proofIdentity,
+            justification: justification.trim(),
+            visualReviewConfirmed: true,
+          });
+          setVisualReviewConfirmed(false);
+        }}
+      >
+        Force accept layout
+      </button>
+    </div>
   );
 }
 
@@ -1399,6 +1504,7 @@ export function PrintFulfillment({
               'submit',
               'revise',
               'acceptLayout',
+              'forceAcceptLayout',
               'fixLayout',
               'recheckLayout',
               'assignPrinter',
@@ -1555,8 +1661,9 @@ export function PrintFulfillment({
     editable &&
     !onHold &&
     status === 'manual_review' &&
-    (view?.proof?.canAcceptLayout || view?.proof?.canFixLayout) &&
-    !view.proof.findings?.some((finding) => finding.severity === 'critical'),
+    (view?.proof?.canForceAcceptLayout ||
+      ((view?.proof?.canAcceptLayout || view?.proof?.canFixLayout) &&
+        !view.proof.findings?.some((finding) => finding.severity === 'critical'))),
   );
   const canManageLuluShipping =
     editable &&
@@ -1653,7 +1760,8 @@ export function PrintFulfillment({
                 status === 'pending' ||
                 status === 'preparing' ? (
                   <p role="status">Preparing and checking the proof files…</p>
-                ) : activeOperation === 'acceptLayout' ? (
+                ) : activeOperation === 'acceptLayout' ||
+                  activeOperation === 'forceAcceptLayout' ? (
                   <p role="status">Recording layout acceptance…</p>
                 ) : activeOperation === 'recheckLayout' ? (
                   <p role="status">Rechecking the current proof…</p>
@@ -1749,6 +1857,7 @@ export function PrintFulfillment({
                 )}
                 {view.proof && (
                   <ProofLayout
+                    key={`${ticketId}:${view.proofVersion}:${view.proof.proofIdentity}`}
                     proof={view.proof}
                     proofVersion={view.proofVersion}
                     editable={editable && !onHold}

@@ -72,6 +72,14 @@ const requestSchema = z.discriminatedUnion('operation', [
     }),
   ),
   z.object({
+    operation: z.literal('forceAcceptLayout'),
+    ticketId: z.uuid(),
+    proofVersion: z.number().int().positive(),
+    proofIdentity: z.string().regex(/^[a-f0-9]{64}$/),
+    justification: z.string().trim().min(1).max(1000),
+    visualReviewConfirmed: z.literal(true),
+  }),
+  z.object({
     operation: z.literal('assignPrinter'),
     ticketId: z.uuid(),
     proofVersion: z.number().int().positive(),
@@ -190,6 +198,13 @@ function commandAuditMetadata(command: z.infer<typeof requestSchema>) {
     case 'fixLayout':
     case 'recheckLayout':
       return { proofVersion: command.proofVersion, proofIdentity: command.proofIdentity };
+    case 'forceAcceptLayout':
+      return {
+        proofVersion: command.proofVersion,
+        proofIdentity: command.proofIdentity,
+        justification: command.justification,
+        visualReviewConfirmed: command.visualReviewConfirmed,
+      };
     case 'assignPrinter':
       return { proofVersion: command.proofVersion, partnerId: command.partnerId };
     case 'sendPrinter':
@@ -267,13 +282,18 @@ export async function POST(request: Request) {
       delete input.operation;
     }
     if (!['get', 'getConfig', 'previewPrinter'].includes(command.operation)) {
-      await logAdminAudit({
+      const event = {
         actorEmail: actor.email,
         action: `print.${command.operation}`,
         entityType: 'print',
         entityId: 'ticketId' in command ? command.ticketId : undefined,
         metadata: commandAuditMetadata(command),
-      });
+      };
+      if (command.operation === 'forceAcceptLayout') {
+        await logAdminAudit(event, true);
+      } else {
+        await logAdminAudit(event);
+      }
     }
     const data = await callPrintDomain(command.operation, input, actor.email);
     if (command.operation === 'setConfig') {

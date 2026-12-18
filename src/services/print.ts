@@ -26,6 +26,7 @@ type PrintOperation =
   | 'submit'
   | 'reconcile'
   | 'acceptLayout'
+  | 'forceAcceptLayout'
   | 'fixLayout'
   | 'recheckLayout'
   | 'assignPrinter'

@@ -936,7 +936,7 @@ paths:
               properties:
                 operation:
                   type: string
-                  enum: [getConfig, setConfig, get, select, prepare, revise, hold, clear, correctShipping, selectShipping, refreshShipping, correctSquareEdition, submit, reconcile, cancel, cancelBeforeDispatch, resolveProofIssue, acceptLayout, fixLayout, assignPrinter, previewPrinter, sendPrinter, verifyPrinter, retryPrinter]
+                  enum: [getConfig, setConfig, get, select, prepare, revise, hold, clear, correctShipping, selectShipping, refreshShipping, correctSquareEdition, submit, reconcile, cancel, cancelBeforeDispatch, resolveProofIssue, acceptLayout, forceAcceptLayout, fixLayout, recheckLayout, assignPrinter, previewPrinter, sendPrinter, verifyPrinter, retryPrinter]
                 ticketId:
                   type: string
                   format: uuid
@@ -980,7 +980,16 @@ paths:
                 proofIdentity:
                   type: string
                   pattern: '^[a-f0-9]{64}$'
-                  description: Required for acceptLayout and fixLayout.
+                  description: Required for acceptLayout, forceAcceptLayout, fixLayout and recheckLayout.
+                justification:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  description: Required for forceAcceptLayout. Private justification, trimmed before forwarding.
+                visualReviewConfirmed:
+                  type: boolean
+                  enum: [true]
+                  description: Required for forceAcceptLayout. The Admin visually reviewed the complete affected chapters against the manuscript.
                 partnerId:
                   type: string
                   format: uuid

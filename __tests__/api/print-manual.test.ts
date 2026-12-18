@@ -9,7 +9,10 @@ import { callPrintDomain } from '@/services/print';
 jest.mock('@/lib/api-helpers', () => ({ authenticateAdmin: jest.fn() }));
 jest.mock('@/lib/audit', () => ({ logAdminAudit: jest.fn() }));
 jest.mock('@/lib/ticketing/service', () => ({ TicketService: { getTicketById: jest.fn() } }));
-jest.mock('@/services/print', () => ({ callPrintDomain: jest.fn() }));
+jest.mock('@/services/print', () => ({
+  ...jest.requireActual('@/services/print'),
+  callPrintDomain: jest.fn(),
+}));
 
 const ticketId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const printRequestId = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
@@ -53,6 +56,92 @@ it.each([
   expect(logAdminAudit).toHaveBeenCalledWith(
     expect.objectContaining({ action: `print.${operation}`, actorEmail: 'admin@mythoria.pt' }),
   );
+});
+
+const forceLayout = {
+  proofVersion: 3,
+  proofIdentity: 'a'.repeat(64),
+  justification: 'Checked the complete chapter against the manuscript.',
+  visualReviewConfirmed: true,
+};
+
+it('audits a forced acceptance before forwarding it with the authenticated actor', async () => {
+  const result = await POST(
+    request('forceAcceptLayout', {
+      ...forceLayout,
+      justification: `  ${forceLayout.justification}  `,
+      printRequestId: 'forged',
+      actor: 'forged@example.test',
+    }),
+  );
+  expect(result.status).toBe(200);
+  expect(logAdminAudit).toHaveBeenCalledWith(
+    {
+      action: 'print.forceAcceptLayout',
+      actorEmail: 'admin@mythoria.pt',
+      entityType: 'print',
+      entityId: ticketId,
+      metadata: forceLayout,
+    },
+    true,
+  );
+  expect(callPrintDomain).toHaveBeenCalledWith(
+    'forceAcceptLayout',
+    { ...forceLayout, ticketId, printRequestId },
+    'admin@mythoria.pt',
+  );
+  expect(jest.mocked(logAdminAudit).mock.invocationCallOrder[0]).toBeLessThan(
+    jest.mocked(callPrintDomain).mock.invocationCallOrder[0],
+  );
+});
+
+it.each([
+  { visualReviewConfirmed: false },
+  { visualReviewConfirmed: undefined },
+  { justification: '   ' },
+  { justification: undefined },
+  { justification: 'x'.repeat(1001) },
+  { proofIdentity: undefined },
+  { proofVersion: 0 },
+])('rejects invalid force acceptance input %#', async (input) => {
+  expect((await POST(request('forceAcceptLayout', { ...forceLayout, ...input }))).status).toBe(400);
+  expect(callPrintDomain).not.toHaveBeenCalled();
+  expect(logAdminAudit).not.toHaveBeenCalled();
+});
+
+it('rejects force acceptance on closed and resolved tickets', async () => {
+  for (const status of ['closed', 'resolved']) {
+    setTicket(status);
+    expect((await POST(request('forceAcceptLayout', forceLayout))).status).toBe(409);
+  }
+  expect(callPrintDomain).not.toHaveBeenCalled();
+  expect(logAdminAudit).not.toHaveBeenCalled();
+});
+
+it('rejects unauthorized and foreign-origin force acceptance', async () => {
+  jest.mocked(authenticateAdmin).mockResolvedValueOnce({
+    error: Response.json({ error: 'Unauthorized' }, { status: 401 }),
+  } as never);
+  expect((await POST(request('forceAcceptLayout', forceLayout))).status).toBe(401);
+  const foreignRequest = new Request('http://localhost/api/admin/print', {
+    method: 'POST',
+    headers: { origin: 'https://untrusted.example.test' },
+    body: JSON.stringify({ ticketId, operation: 'forceAcceptLayout', ...forceLayout }),
+  });
+  expect((await POST(foreignRequest)).status).toBe(403);
+  expect(callPrintDomain).not.toHaveBeenCalled();
+  expect(logAdminAudit).not.toHaveBeenCalled();
+});
+
+it('does not forward a forced acceptance if the mandatory audit fails', async () => {
+  const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    jest.mocked(logAdminAudit).mockRejectedValueOnce(new Error('Audit unavailable'));
+    expect((await POST(request('forceAcceptLayout', forceLayout))).status).toBe(500);
+    expect(callPrintDomain).not.toHaveBeenCalled();
+  } finally {
+    errorLog.mockRestore();
+  }
 });
 
 it('previews without a send, then only accepts a pinned preview with the inbox confirmation', async () => {

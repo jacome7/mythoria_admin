@@ -801,6 +801,133 @@ it('shows missing chapter text before the font-size warning and requires a succe
   ]);
 });
 
+const forceAcceptOrder = {
+  ...quotedOrder,
+  adminOrder: false,
+  status: 'manual_review',
+  proof: {
+    ...quotedOrder.proof,
+    qaPassed: false,
+    proofIdentity: 'e'.repeat(64),
+    canRecheckLayout: true,
+    canForceAcceptLayout: true,
+    findings: [
+      {
+        code: 'chapter_content_missing',
+        severity: 'critical',
+        chapterNumber: 2,
+        pageNumbers: [13, 18],
+      },
+    ],
+  },
+};
+
+it('requires a visual review and internal justification before force accepting the displayed proof', async () => {
+  const justification = 'Compared all of chapter 2 with the full manuscript.';
+  fetchMock.mockResolvedValueOnce(json(forceAcceptOrder)).mockResolvedValueOnce(
+    json({
+      ...forceAcceptOrder,
+      status: 'pending',
+      proof: {
+        ...forceAcceptOrder.proof,
+        canForceAcceptLayout: false,
+        layoutAccepted: {
+          actor: 'admin@example.test',
+          acceptedAt: '2026-12-15T10:00:00Z',
+          method: 'forced',
+          justification,
+          visualReviewConfirmed: true,
+        },
+      },
+    }),
+  );
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+
+  const forceAccept = await screen.findByRole('button', { name: 'Force accept layout' });
+  const reason = screen.getByLabelText('Justification (required, internal)');
+  const confirmed = screen.getByLabelText(/I visually checked the complete affected chapters/);
+  expect(forceAccept).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Recheck current proof' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Accept current layout' })).not.toBeInTheDocument();
+  expect(screen.getByText(/purchaser receives the proof by email/)).toBeVisible();
+  fireEvent.click(confirmed);
+  expect(forceAccept).toBeDisabled();
+  fireEvent.change(reason, { target: { value: '   ' } });
+  expect(forceAccept).toBeDisabled();
+  fireEvent.change(reason, { target: { value: ` ${justification} ` } });
+  expect(forceAccept).toBeEnabled();
+  fireEvent.click(confirmed);
+  expect(forceAccept).toBeDisabled();
+  fireEvent.click(confirmed);
+  fireEvent.click(forceAccept);
+
+  expect(await screen.findByText('Layout force accepted for proof version 3.')).toBeVisible();
+  const proof = within(screen.getByRole('region', { name: 'Current proof' }));
+  expect(proof.getByText('Accepted by visual review')).toBeVisible();
+  expect(proof.getByText(justification)).toBeVisible();
+  expect(proof.getByText('Visually reviewed by admin@example.test.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Submit to Lulu' })).not.toBeInTheDocument();
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    operation: 'forceAcceptLayout',
+    ticketId,
+    proofVersion: 3,
+    proofIdentity: forceAcceptOrder.proof.proofIdentity,
+    justification,
+    visualReviewConfirmed: true,
+  });
+});
+
+it.each([
+  { ...forceAcceptOrder, proof: { ...forceAcceptOrder.proof, canForceAcceptLayout: false } },
+  { ...forceAcceptOrder, proof: { ...forceAcceptOrder.proof, coverUrl: null } },
+  {
+    ...forceAcceptOrder,
+    proof: {
+      ...forceAcceptOrder.proof,
+      findings: [
+        ...forceAcceptOrder.proof.findings,
+        { code: 'cover_geometry_invalid', severity: 'critical' },
+      ],
+    },
+  },
+  { ...forceAcceptOrder, status: 'held', holdReason: 'Purchaser objection' },
+])('hides force acceptance on ineligible proof %#', async (order) => {
+  fetchMock.mockResolvedValueOnce(json(order));
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  await screen.findByRole('region', { name: 'Current proof' });
+  expect(screen.queryByRole('button', { name: 'Force accept layout' })).not.toBeInTheDocument();
+});
+
+it('requires a fresh visual confirmation and justification after a proof identity conflict', async () => {
+  fetchMock
+    .mockResolvedValueOnce(json(forceAcceptOrder))
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'The current proof changed' }),
+    })
+    .mockResolvedValueOnce(
+      json({
+        ...forceAcceptOrder,
+        proof: { ...forceAcceptOrder.proof, proofIdentity: 'd'.repeat(64) },
+      }),
+    );
+  render(<PrintFulfillment ticketId={ticketId} ticketStatus="open" />);
+  const button = await screen.findByRole('button', { name: 'Force accept layout' });
+  fireEvent.click(screen.getByLabelText(/I visually checked the complete affected chapters/));
+  fireEvent.change(screen.getByLabelText('Justification (required, internal)'), {
+    target: { value: 'Compared the chapter.' },
+  });
+  await act(async () => fireEvent.click(button));
+  expect(screen.getByRole('alert')).toHaveTextContent('The current proof changed');
+  expect(
+    screen.getByLabelText(/I visually checked the complete affected chapters/),
+  ).not.toBeChecked();
+  expect(screen.getByLabelText('Justification (required, internal)')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Force accept layout' })).toBeDisabled();
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ operation: 'get', ticketId });
+});
+
 it.each(['lulu', 'manual'])(
   'requires a timed purchaser review for paid %s release',
   async (provider) => {
